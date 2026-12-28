@@ -38,6 +38,7 @@ class CaptureService : Service() {
         const val EXTRA_PLAYER_FOUND = "playerFound"
         const val EXTRA_PLAYER_X = "playerX"
         const val EXTRA_PLAYER_Y = "playerY"
+        const val EXTRA_OCR_TEXT = "ocrText"
     }
 
     private var projection: MediaProjection? = null
@@ -50,6 +51,7 @@ class CaptureService : Service() {
     @Volatile private var playerX = -1f
     @Volatile private var playerY = -1f
     @Volatile private var playerFound = false
+    @Volatile private var lastOcrText = "En attente de la première lecture OCR"
     private var lastNs = 0L
     private var lastOcrNs = 0L
     private var lastBroadcastNs = 0L
@@ -153,13 +155,16 @@ class CaptureService : Service() {
         val bitmap = imageToBitmap(image)
         recognizer.process(InputImage.fromBitmap(bitmap, 0))
             .addOnSuccessListener { result ->
+                lastOcrText = result.text.replace("\\s+".toRegex(), " ").trim()
+                    .take(120).ifBlank { "Aucun texte détecté" }
                 var foundX = -1f
                 var foundY = -1f
                 for (block in result.textBlocks) {
                     for (line in block.lines) {
                         val normalized = normalizedTag(line.text)
-                        if (normalized.contains("fsastral") && line.boundingBox != null &&
-                            isGreenTag(bitmap, line.boundingBox!!)) {
+                        // The player's tag is the anchor: do not reject it based on
+                        // font color, outline, glow, or anti-aliasing.
+                        if (normalized.contains("fsastral") && line.boundingBox != null) {
                             val box = line.boundingBox!!
                             foundX = ((box.left + box.right) * 0.5f / bitmap.width).coerceIn(0f, 1f)
                             // The player avatar is expected just below its floating name.
@@ -205,6 +210,7 @@ class CaptureService : Service() {
                 putExtra(EXTRA_PLAYER_FOUND, playerFound)
                 putExtra(EXTRA_PLAYER_X, if (playerFound) playerX else -1f)
                 putExtra(EXTRA_PLAYER_Y, if (playerFound) playerY else -1f)
+                putExtra(EXTRA_OCR_TEXT, lastOcrText)
             })
         }
     }
