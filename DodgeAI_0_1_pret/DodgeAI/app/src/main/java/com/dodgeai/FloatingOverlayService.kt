@@ -42,6 +42,7 @@ class FloatingOverlayService : Service() {
     @Volatile private var playerX = -1f
     @Volatile private var playerY = -1f
     @Volatile private var playerFound = false
+    @Volatile private var trackedPlayers = FloatArray(0)
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -49,13 +50,11 @@ class FloatingOverlayService : Service() {
             playerFound = intent.getBooleanExtra(CaptureService.EXTRA_PLAYER_FOUND, false)
             playerX = intent.getFloatExtra(CaptureService.EXTRA_PLAYER_X, -1f)
             playerY = intent.getFloatExtra(CaptureService.EXTRA_PLAYER_Y, -1f)
-            val ocrText = intent.getStringExtra(CaptureService.EXTRA_OCR_TEXT)
-                ?.take(90) ?: "Aucun retour OCR"
-            playerStatusView?.text = if (validPlayerPosition()) {
-                "🟢 Fs astral détecté • hitbox affichée"
-            } else {
-                "Pseudo non détecté • OCR : $ocrText"
-            }
+            trackedPlayers = intent.getFloatArrayExtra(CaptureService.EXTRA_PLAYERS) ?: FloatArray(0)
+            val count = trackedPlayers.size / 6
+            val ocrText = intent.getStringExtra(CaptureService.EXTRA_OCR_TEXT)?.take(70) ?: "Aucun retour OCR"
+            playerStatusView?.text = "Personnages suivis : $count (vert/bleu/rouge)" +
+                if (count == 0) "\\nLecture OCR : $ocrText" else ""
             hitboxView?.invalidate()
         }
     }
@@ -231,16 +230,31 @@ class FloatingOverlayService : Service() {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            if (!hitboxesEnabled || !validPlayerPosition() || width <= 0 || height <= 0) return
-            // OCR coordinates are normalized against the captured display dimensions.
-            // Scaling by this overlay's dimensions also supports landscape and split-screen.
-            val cx = playerX * width
-            val cy = playerY * height
-            val halfW = (width * 0.022f).coerceAtLeast(24f)
-            val halfH = (height * 0.038f).coerceAtLeast(30f)
-            val box = RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
-            canvas.drawRoundRect(box, 8f, 8f, paint)
-            canvas.drawText("TOI • Fs astral", box.left, (box.top - 10f).coerceAtLeast(30f), label)
+            if (!hitboxesEnabled || width <= 0 || height <= 0) return
+            val values = trackedPlayers
+            val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f }
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                textSize = 27f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }
+            var i = 0
+            while (i + 5 < values.size) {
+                val cx = values[i] * width
+                val cy = values[i + 1] * height
+                val halfW = (values[i + 2] * width * 0.5f).coerceAtLeast(18f)
+                val halfH = (values[i + 3] * height * 0.5f).coerceAtLeast(22f)
+                val team = values[i + 4].toInt()
+                val id = values[i + 5].toInt()
+                val color = when (team) { 1 -> Color.GREEN; 2 -> Color.BLUE; 3 -> Color.RED; else -> Color.WHITE }
+                boxPaint.color = color
+                textPaint.color = color
+                val box = RectF(cx-halfW, cy-halfH, cx+halfW, cy+halfH)
+                canvas.drawRoundRect(box, 8f, 8f, boxPaint)
+                val caption = when(team) { 1 -> "TOI"; 2 -> "ALLIÉ"; 3 -> "ENNEMI"; else -> "JOUEUR" } + " #$id"
+                canvas.drawText(caption, box.left, (box.top - 8f).coerceAtLeast(28f), textPaint)
+                i += 6
+            }
         }
     }
 
