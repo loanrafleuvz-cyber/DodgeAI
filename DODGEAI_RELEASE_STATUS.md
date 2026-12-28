@@ -1,38 +1,27 @@
-# DodgeAI — état de la version candidate 0.3
+# DodgeAI — v0.5 diagnostic build status
 
-DodgeAI est un prototype Android d'analyse d'écran pour Brawl Stars. Cette branche prépare une version candidate vérifiable, mais ce n'est pas encore une version d'esquive automatique prête pour les parties réelles.
+This branch contains the existing Android prototype plus v0.5 tracking requirements and two reduced gameplay preview images. It is not a finished semantic Brawler/projectile detector.
 
-## Objectif produit
-- Le joueur conserve le contrôle du joystick gauche.
-- L'analyse vise à suivre plusieurs objets en mouvement et à estimer leurs trajectoires.
-- Le moteur est conçu pour rechercher une direction de correction dans les 360 degrés.
-- Aucun choix de cible ni aucune commande tactile n'est actuellement envoyé au jeu.
+## Available in the current Android code
+- Android screen capture through MediaProjection after explicit user permission.
+- Native C++ frame-difference analysis and heuristic moving-region tracking.
+- Basic position/velocity estimates for detected regions.
+- Floating overlay and diagnostic display.
 
-## Ce qui existe dans le code
-- Capture d'écran Android via MediaProjection, après autorisation explicite.
-- Analyse native C++ des pixels RGBA.
-- Filtrage heuristique de pixels colorés/lumineux, regroupement en composantes et suivi temporel multi-objets.
-- Estimation de vitesse et calcul expérimental de risque/direction si une position du joueur est fournie.
-- Affichage du nombre d'objets suivis dans l'application.
+## Not implemented or not validated
+- Reliable PLAYER / ENEMY / ENEMY_PROJECTILE classification.
+- Stable identification of the controlled Brawler (including the user's nickname as an auxiliary cue).
+- Accurate game hitboxes. Any rectangles from screen analysis are visual estimates, not the game's internal collision geometry.
+- Reliable exclusion of allies, attack effects, map animations, and interface elements.
+- Validated multi-projectile trajectory prediction and collision-risk estimation.
+- Any automatic touch correction. The manual joystick remains untouched; the current engine does not inject movement.
+- Reliable overlay persistence over Brawl Stars on the target OPPO A53s / Android 12.
 
-## Blocages fonctionnels connus
-1. Position du joueur non détectée : CaptureService transmet actuellement playerX = -1 et playerY = -1. Le calcul du risque autour du joueur ne s'exécute donc pas en partie.
-2. Pas de classification sémantique : les blobs ne sont pas distingués entre projectiles, brawlers, effets, décor ou interface.
-3. Pas d'apprentissage des attaques : aucun modèle entraîné ni base de patterns par brawler adverse n'est inclus.
-4. Pas de correction tactile : aucune intégration d'accessibilité/gestes n'applique une correction au joystick. Le vecteur calculé par le moteur est une donnée de diagnostic.
-5. Pas de validation appareil : l'APK CI doit encore être installée et testée sur un OPPO A53s sous Android 12, avec une vraie partie.
+## Samples
+The images in DODGEAI_V0_5_SAMPLES are tiny, reduced previews for documentation only. They are not suitable for training or evaluating a detector. Full-resolution gameplay frames must be extracted and manually annotated before training and measuring a semantic detector.
 
-## Critères obligatoires avant une version finale jouable
-- Localiser le joueur de façon stable, indépendamment du brawler choisi.
-- Séparer projectiles, ennemis, effets et obstacles avec des mesures de précision/erreurs.
-- Suivre les projectiles rapides et multiples sur plusieurs images et prédire leur proximité avec le joueur.
-- Tester les patterns d'attaques de plusieurs brawlers, sur des séquences annotées.
-- Définir une correction qui se combine au mouvement manuel sans annuler ni bloquer le joystick.
-- Valider les performances, la chauffe, la latence et le cycle de vie de capture sur l'OPPO A53s.
-- Prévoir un interrupteur d'urgence et un mode observation sans correction.
+## Build
+The APK workflow builds the current Android prototype as a debug APK. A successful CI build confirms compilation only; it does not confirm semantic detection, in-game overlay stability, or dodge assistance. Install and test on the target phone before treating it as usable.
 
-## Compilation
-Ouvrir le dossier DodgeAI_0_1_pret/DodgeAI dans Android Studio et lancer une compilation de l'application. La CI GitHub Actions produit un APK de diagnostic lorsque le workflow Android est déclenché.
-
-## Prudence
-La capture d'écran nécessite l'autorisation Android de l'utilisateur. L'application ne doit pas tenter de contourner les protections du jeu, ni prétendre qu'une détection heuristique constitue une IA entraînée. Toute fonction de commande tactile doit être testée séparément et rester désactivable.
+## Safety and limitations
+Capture requires Android's explicit MediaProjection permission. The app must not bypass game protections. Any future movement-assistance feature must remain separately testable, user-controlled, and disableable.
