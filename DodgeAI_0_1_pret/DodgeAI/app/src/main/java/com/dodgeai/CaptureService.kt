@@ -39,6 +39,7 @@ class CaptureService : Service() {
         const val EXTRA_PLAYER_X = "playerX"
         const val EXTRA_PLAYER_Y = "playerY"
         const val EXTRA_OCR_TEXT = "ocrText"
+        const val EXTRA_PLAYERS = "players"
     }
 
     private var projection: MediaProjection? = null
@@ -55,6 +56,13 @@ class CaptureService : Service() {
     private var lastNs = 0L
     private var lastOcrNs = 0L
     private var lastBroadcastNs = 0L
+    private data class PlayerTrack(
+        val id: Int, var x: Float, var y: Float, var w: Float, var h: Float,
+        var team: Int, var vx: Float = 0f, var vy: Float = 0f, var lastSeenNs: Long = 0L
+    )
+    private val playerTracks = mutableListOf<PlayerTrack>()
+    private var nextPlayerId = 1
+    @Volatile private var packedPlayers = FloatArray(0)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running.get()) return START_NOT_STICKY
@@ -127,29 +135,81 @@ class CaptureService : Service() {
         return plain
     }
 
-    private fun isGreenTag(bitmap: Bitmap, box: android.graphics.Rect): Boolean {
+    // 1 = local player (green), 2 = ally (blue), 3 = opponent (red).
+    private fun classifyTeam(bitmap: Bitmap, box: android.graphics.Rect): Int {
         val left = box.left.coerceIn(0, bitmap.width - 1)
         val right = box.right.coerceIn(left + 1, bitmap.width)
         val top = box.top.coerceIn(0, bitmap.height - 1)
         val bottom = box.bottom.coerceIn(top + 1, bitmap.height)
-        var green = 0
-        var colored = 0
-        val strideX = maxOf(1, (right - left) / 80)
-        val strideY = maxOf(1, (bottom - top) / 12)
-        for (y in top until bottom step strideY) {
-            for (x in left until right step strideX) {
-                val c = bitmap.getPixel(x, y)
-                val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
-                if (maxOf(r, g, b) > 90) {
-                    colored++
-                    if (g > r * 1.18f && g > b * 1.12f && g > 95) green++
-                }
+        val hsv = FloatArray(3)
+        val votes = IntArray(4)
+        val sx = maxOf(1, (right - left) / 48)
+        val sy = maxOf(1, (bottom - top) / 12)
+        for (y in top until bottom step sy) for (x in left until right step sx) {
+            Color.colorToHSV(bitmap.getPixel(x, y), hsv)
+            if (hsv[1] < 0.28f || hsv[2] < 0.25f) continue
+            val hue = hsv[0]
+            val team = when {
+                hue in 75f..165f -> 1
+                hue in 185f..265f -> 2
+                hue <= 18f || hue >= 340f -> 3
+                else -> 0
             }
+            if (team != 0) votes[team]++
         }
-        return colored > 0 && green.toFloat() / colored >= 0.12f
+        val best = (1..3).maxByOrNull { votes[it] } ?: 0
+        val total = votes.sum()
+        return if (best != 0 && votes[best] >= 3 && votes[best] >= total * 0.42f) best else 0
     }
 
-    private fun detectPlayerTag(image: Image, now: Long) {
+    private fun updatePlayerTracks(bitmap: Bitmap, result: com.google.mlkit.vision.text.Text) {
+        val now = System.nanoTime()
+        val detections = mutableListOf<PlayerTrack>()
+        for (block in result.textBlocks) for (line in block.lines) {
+            val box = line.boundingBox ?: continue
+            if (box.width() < 12 || box.height() < 7 || box.width() > bitmap.width * 0.45f) continue
+            val team = classifyTeam(bitmap, box)
+            if (team == 0) continue
+            val cx = (box.left + box.right) * 0.5f / bitmap.width
+            val cy = (box.bottom + box.height() * 1.65f) / bitmap.height
+            val bw = (box.width() * 1.75f / bitmap.width).coerceIn(0.018f, 0.16f)
+            val bh = (box.height() * 3.2f / bitmap.height).coerceIn(0.035f, 0.18f)
+            detections.add(PlayerTrack(-1, cx.coerceIn(0f,1f), cy.coerceIn(0f,1f), bw, bh, team, lastSeenNs=now))
+        }
+        synchronized(playerTracks) {
+            val used = mutableSetOf<Int>()
+            for (d in detections) {
+                var best: PlayerTrack? = null
+                var bestDistance = 0.14f
+                for (t in playerTracks) {
+                    if (t.id in used || t.team != d.team) continue
+                    val dt = ((now - t.lastSeenNs) / 1e9).toFloat().coerceIn(0.03f, 1f)
+                    val distance = kotlin.math.hypot(d.x - (t.x + t.vx * dt), d.y - (t.y + t.vy * dt))
+                    if (distance < bestDistance) { bestDistance = distance; best = t }
+                }
+                if (best == null) {
+                    val created = d.copy(id = nextPlayerId++)
+                    playerTracks.add(created)
+                    used.add(created.id)
+                } else {
+                    val dt = ((now - best.lastSeenNs) / 1e9).toFloat().coerceIn(0.03f, 1f)
+                    best.vx = 0.55f * best.vx + 0.45f * ((d.x - best.x) / dt)
+                    best.vy = 0.55f * best.vy + 0.45f * ((d.y - best.y) / dt)
+                    best.x = d.x; best.y = d.y; best.w = d.w; best.h = d.h
+                    best.lastSeenNs = now
+                    used.add(best.id)
+                }
+            }
+            playerTracks.removeAll { now - it.lastSeenNs > 1_100_000_000L }
+            packedPlayers = playerTracks.flatMap { listOf(it.x,it.y,it.w,it.h,it.team.toFloat(),it.id.toFloat()) }.toFloatArray()
+            val local = playerTracks.firstOrNull { it.team == 1 }
+            playerFound = local != null
+            playerX = local?.x ?: -1f
+            playerY = local?.y ?: -1f
+        }
+    }
+
+    private fun detectPlayerTags(image: Image, now: Long) {
         if (now - lastOcrNs < 350_000_000L) return
         lastOcrNs = now
         val bitmap = imageToBitmap(image)
@@ -157,28 +217,7 @@ class CaptureService : Service() {
             .addOnSuccessListener { result ->
                 lastOcrText = result.text.replace("\\s+".toRegex(), " ").trim()
                     .take(120).ifBlank { "Aucun texte détecté" }
-                var foundX = -1f
-                var foundY = -1f
-                for (block in result.textBlocks) {
-                    for (line in block.lines) {
-                        val normalized = normalizedTag(line.text)
-                        // The player's tag is the anchor: do not reject it based on
-                        // font color, outline, glow, or anti-aliasing.
-                        if (normalized.contains("fsastral") && line.boundingBox != null) {
-                            val box = line.boundingBox!!
-                            foundX = ((box.left + box.right) * 0.5f / bitmap.width).coerceIn(0f, 1f)
-                            // The player avatar is expected just below its floating name.
-                            foundY = (box.bottom.toFloat() / bitmap.height + 0.045f).coerceIn(0f, 1f)
-                            break
-                        }
-                    }
-                    if (foundX >= 0f) break
-                }
-                if (foundX >= 0f && foundY >= 0f) {
-                    playerX = foundX
-                    playerY = foundY
-                    playerFound = true
-                }
+                updatePlayerTracks(bitmap, result)
             }
             .addOnCompleteListener { bitmap.recycle() }
     }
@@ -191,7 +230,7 @@ class CaptureService : Service() {
         buffer.get(bytes)
 
         val now = System.nanoTime()
-        detectPlayerTag(image, now)
+        detectPlayerTags(image, now)
         val dt = if (lastNs == 0L) 1f / 30f
             else ((now - lastNs) / 1e9).toFloat().coerceIn(0.005f, 0.1f)
         lastNs = now
@@ -211,6 +250,7 @@ class CaptureService : Service() {
                 putExtra(EXTRA_PLAYER_X, if (playerFound) playerX else -1f)
                 putExtra(EXTRA_PLAYER_Y, if (playerFound) playerY else -1f)
                 putExtra(EXTRA_OCR_TEXT, lastOcrText)
+                putExtra(EXTRA_PLAYERS, packedPlayers)
             })
         }
     }
