@@ -6,8 +6,6 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -21,11 +19,6 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.WindowManager
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
-import java.text.Normalizer
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 class CaptureService : Service() {
@@ -48,21 +41,8 @@ class CaptureService : Service() {
     private var workerThread: HandlerThread? = null
     private var worker: Handler? = null
     private val running = AtomicBoolean(false)
-    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
-    @Volatile private var playerX = -1f
-    @Volatile private var playerY = -1f
-    @Volatile private var playerFound = false
-    @Volatile private var lastOcrText = "En attente de la première lecture OCR"
     private var lastNs = 0L
-    private var lastOcrNs = 0L
     private var lastBroadcastNs = 0L
-    private data class PlayerTrack(
-        val id: Int, var x: Float, var y: Float, var w: Float, var h: Float,
-        var team: Int, var vx: Float = 0f, var vy: Float = 0f, var lastSeenNs: Long = 0L
-    )
-    private val playerTracks = mutableListOf<PlayerTrack>()
-    private var nextPlayerId = 1
-    @Volatile private var packedPlayers = FloatArray(0)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running.get()) return START_NOT_STICKY
@@ -108,120 +88,6 @@ class CaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun imageToBitmap(image: Image): Bitmap {
-        val plane = image.planes[0]
-        val buffer = plane.buffer.duplicate()
-        val rowStride = plane.rowStride
-        val pixelStride = plane.pixelStride
-        val pixels = IntArray(image.width * image.height)
-        for (y in 0 until image.height) {
-            for (x in 0 until image.width) {
-                val offset = y * rowStride + x * pixelStride
-                val r = buffer.get(offset).toInt() and 0xff
-                val g = buffer.get(offset + 1).toInt() and 0xff
-                val b = buffer.get(offset + 2).toInt() and 0xff
-                val a = buffer.get(offset + 3).toInt() and 0xff
-                pixels[y * image.width + x] = Color.argb(a, r, g, b)
-            }
-        }
-        return Bitmap.createBitmap(pixels, image.width, image.height, Bitmap.Config.ARGB_8888)
-    }
-
-    private fun normalizedTag(text: String): String {
-        val plain = Normalizer.normalize(text, Normalizer.Form.NFD)
-            .replace("\\p{Mn}+".toRegex(), "")
-            .lowercase(Locale.ROOT)
-            .replace("[^a-z0-9]".toRegex(), "")
-        return plain
-    }
-
-    // 1 = local player (green), 2 = ally (blue), 3 = opponent (red).
-    private fun classifyTeam(bitmap: Bitmap, box: android.graphics.Rect): Int {
-        val left = box.left.coerceIn(0, bitmap.width - 1)
-        val right = box.right.coerceIn(left + 1, bitmap.width)
-        val top = box.top.coerceIn(0, bitmap.height - 1)
-        val bottom = box.bottom.coerceIn(top + 1, bitmap.height)
-        val hsv = FloatArray(3)
-        val votes = IntArray(4)
-        val sx = maxOf(1, (right - left) / 48)
-        val sy = maxOf(1, (bottom - top) / 12)
-        for (y in top until bottom step sy) for (x in left until right step sx) {
-            Color.colorToHSV(bitmap.getPixel(x, y), hsv)
-            if (hsv[1] < 0.28f || hsv[2] < 0.25f) continue
-            val hue = hsv[0]
-            val team = when {
-                hue in 75f..165f -> 1
-                hue in 185f..265f -> 2
-                hue <= 18f || hue >= 340f -> 3
-                else -> 0
-            }
-            if (team != 0) votes[team]++
-        }
-        val best = (1..3).maxByOrNull { votes[it] } ?: 0
-        val total = votes.sum()
-        return if (best != 0 && votes[best] >= 3 && votes[best] >= total * 0.42f) best else 0
-    }
-
-    private fun updatePlayerTracks(bitmap: Bitmap, result: com.google.mlkit.vision.text.Text) {
-        val now = System.nanoTime()
-        val detections = mutableListOf<PlayerTrack>()
-        for (block in result.textBlocks) for (line in block.lines) {
-            val box = line.boundingBox ?: continue
-            if (box.width() < 12 || box.height() < 7 || box.width() > bitmap.width * 0.45f) continue
-            val team = classifyTeam(bitmap, box)
-            if (team == 0) continue
-            val cx = (box.left + box.right) * 0.5f / bitmap.width
-            val cy = (box.bottom + box.height() * 1.65f) / bitmap.height
-            val bw = (box.width() * 1.75f / bitmap.width).coerceIn(0.018f, 0.16f)
-            val bh = (box.height() * 3.2f / bitmap.height).coerceIn(0.035f, 0.18f)
-            detections.add(PlayerTrack(-1, cx.coerceIn(0f,1f), cy.coerceIn(0f,1f), bw, bh, team, lastSeenNs=now))
-        }
-        synchronized(playerTracks) {
-            val used = mutableSetOf<Int>()
-            for (d in detections) {
-                var best: PlayerTrack? = null
-                var bestDistance = 0.14f
-                for (t in playerTracks) {
-                    if (t.id in used || t.team != d.team) continue
-                    val dt = ((now - t.lastSeenNs) / 1e9).toFloat().coerceIn(0.03f, 1f)
-                    val distance = kotlin.math.hypot(d.x - (t.x + t.vx * dt), d.y - (t.y + t.vy * dt))
-                    if (distance < bestDistance) { bestDistance = distance; best = t }
-                }
-                if (best == null) {
-                    val created = d.copy(id = nextPlayerId++)
-                    playerTracks.add(created)
-                    used.add(created.id)
-                } else {
-                    val dt = ((now - best.lastSeenNs) / 1e9).toFloat().coerceIn(0.03f, 1f)
-                    best.vx = 0.55f * best.vx + 0.45f * ((d.x - best.x) / dt)
-                    best.vy = 0.55f * best.vy + 0.45f * ((d.y - best.y) / dt)
-                    best.x = d.x; best.y = d.y; best.w = d.w; best.h = d.h
-                    best.lastSeenNs = now
-                    used.add(best.id)
-                }
-            }
-            playerTracks.removeAll { now - it.lastSeenNs > 1_100_000_000L }
-            packedPlayers = playerTracks.flatMap { listOf(it.x,it.y,it.w,it.h,it.team.toFloat(),it.id.toFloat()) }.toFloatArray()
-            val local = playerTracks.firstOrNull { it.team == 1 }
-            playerFound = local != null
-            playerX = local?.x ?: -1f
-            playerY = local?.y ?: -1f
-        }
-    }
-
-    private fun detectPlayerTags(image: Image, now: Long) {
-        if (now - lastOcrNs < 350_000_000L) return
-        lastOcrNs = now
-        val bitmap = imageToBitmap(image)
-        recognizer.process(InputImage.fromBitmap(bitmap, 0))
-            .addOnSuccessListener { result ->
-                lastOcrText = result.text.replace("\\s+".toRegex(), " ").trim()
-                    .take(120).ifBlank { "Aucun texte détecté" }
-                updatePlayerTracks(bitmap, result)
-            }
-            .addOnCompleteListener { bitmap.recycle() }
-    }
-
     private fun analyze(image: Image) {
         if (!running.get()) return
         val plane = image.planes[0]
@@ -230,27 +96,23 @@ class CaptureService : Service() {
         buffer.get(bytes)
 
         val now = System.nanoTime()
-        detectPlayerTags(image, now)
         val dt = if (lastNs == 0L) 1f / 30f
-            else ((now - lastNs) / 1e9).toFloat().coerceIn(0.005f, 0.1f)
+            else ((now - lastNs) / 1e9).toFloat().coerceIn(0.005f, 0.12f)
         lastNs = now
-
         val result = NativeEngine.processRgba(
             bytes, image.width, image.height, plane.rowStride,
-            playerX, playerY, 0f, 0f, dt
+            -1f, -1f, 0f, 0f, dt
         )
-        if (result.size >= 4 && now - lastBroadcastNs >= 250_000_000L) {
+        if (result.isNotEmpty() && now - lastBroadcastNs >= 100_000_000L) {
             lastBroadcastNs = now
+            val count = result[0].toInt().coerceIn(0, 70)
+            val packed = result.copyOfRange(1, minOf(result.size, 1 + count * 6))
             sendBroadcast(Intent(ACTION_ANALYSIS).setPackage(packageName).apply {
-                putExtra(EXTRA_DODGE_X, result[0])
-                putExtra(EXTRA_DODGE_Y, result[1])
-                putExtra(EXTRA_THREAT, result[2])
-                putExtra(EXTRA_PROJECTILES, result[3].toInt())
-                putExtra(EXTRA_PLAYER_FOUND, playerFound)
-                putExtra(EXTRA_PLAYER_X, if (playerFound) playerX else -1f)
-                putExtra(EXTRA_PLAYER_Y, if (playerFound) playerY else -1f)
-                putExtra(EXTRA_OCR_TEXT, lastOcrText)
-                putExtra(EXTRA_PLAYERS, packedPlayers)
+                putExtra(EXTRA_PROJECTILES, count)
+                putExtra(EXTRA_THREAT, 0f)
+                putExtra(EXTRA_PLAYER_FOUND, false)
+                putExtra(EXTRA_OCR_TEXT, "Analyse du mouvement en cours")
+                putExtra(EXTRA_PLAYERS, packed)
             })
         }
     }
@@ -266,7 +128,7 @@ class CaptureService : Service() {
         val notification = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, channel)
                 .setContentTitle("DodgeAI")
-                .setContentText("Analyse d'écran et recherche du pseudo vert")
+                .setContentText("Analyse des mouvements à l'écran")
                 .setSmallIcon(android.R.drawable.ic_menu_compass)
                 .build()
         } else {
@@ -291,7 +153,6 @@ class CaptureService : Service() {
         reader?.close()
         projection?.stop()
         NativeEngine.reset()
-        recognizer.close()
         workerThread?.quitSafely()
         workerThread = null
         worker = null
