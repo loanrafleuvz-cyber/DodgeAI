@@ -232,7 +232,7 @@ class FloatingOverlayService : Service() {
                 textPaint.color = Color.WHITE
                 val box = RectF(cx-halfW, cy-halfH, cx+halfW, cy+halfH)
                 canvas.drawRoundRect(box, 8f, 8f, boxPaint)
-                val caption = "MOUVEMENT #${i / 6 + 1}  ${String.format(\"%.2f\", speed)}"
+                val caption = "MOUVEMENT #${i / 6 + 1}  ${String.format("%.2f", speed)}"
                 canvas.drawText(caption, box.left, (box.top - 8f).coerceAtLeast(28f), textPaint)
                 if (speed > 0.015f) canvas.drawLine(cx, cy, cx + vx * width * 0.22f, cy + vy * height * 0.22f, boxPaint)
                 i += 6
