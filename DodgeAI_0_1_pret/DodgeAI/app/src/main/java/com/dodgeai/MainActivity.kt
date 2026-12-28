@@ -24,12 +24,8 @@ class MainActivity : AppCompatActivity() {
     private val analysisReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != CaptureService.ACTION_ANALYSIS) return
-            val count = intent.getIntExtra(CaptureService.EXTRA_PROJECTILES, 0)
-            val players = intent.getFloatArrayExtra(CaptureService.EXTRA_PLAYERS)?.size?.div(6) ?: 0
-            val threat = intent.getFloatExtra(CaptureService.EXTRA_THREAT, 0f)
-            val playerFound = intent.getBooleanExtra(CaptureService.EXTRA_PLAYER_FOUND, false)
-            val playerStatus = if (playerFound) "🟢 Fs astral détecté" else "Recherche du pseudo vert Fs astral…"
-            metrics.text = "$playerStatus\nObjets suivis : $count\nRisque estimé : ${(threat * 100).toInt()} %"
+            val count = intent.getFloatArrayExtra(CaptureService.EXTRA_PLAYERS)?.size?.div(6) ?: 0
+            metrics.text = "Zones en mouvement suivies : $count\nAnalyse visuelle image par image"
         }
     }
 
@@ -37,7 +33,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(36, 48, 36, 36) }
         status = TextView(this).apply {
-            text = "DodgeAI 0.3 — détection expérimentale\n\nAutorise la capture d'écran, puis lance Brawl Stars. DodgeAI recherche le pseudo vert « Fs astral ». Aucun mouvement tactile n'est envoyé au jeu."
+            text = "DodgeAI — analyse de mouvement\n\nAutorise la capture d'écran puis lance Brawl Stars. DodgeAI repère les zones qui bougent et suit leur déplacement. Les boîtes sont des estimations visuelles, pas les hitbox internes du jeu."
             textSize = 17f
         }
         metrics = TextView(this).apply { text = "Aucune analyse en cours."; textSize = 16f; setPadding(0, 28, 0, 28) }
@@ -89,7 +85,7 @@ class MainActivity : AppCompatActivity() {
             }
             startForegroundService(service)
             startForegroundService(Intent(this, FloatingOverlayService::class.java))
-            status.text = "Capture active. Suivi expérimental des personnages via les étiquettes colorées et leurs déplacements."
+            status.text = "Capture active. Analyse des zones en mouvement, sans reconnaissance des couleurs ni des pseudos."
         } else if (requestCode == requestCapture) status.text = "Autorisation de capture refusée."
     }
 }
