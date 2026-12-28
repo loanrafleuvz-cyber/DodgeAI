@@ -241,7 +241,7 @@ class CaptureService : Service() {
         reader?.close()
         projection?.stop()
         NativeEngine.reset()
-        if (::recognizer.isInitialized) recognizer.close()
+        recognizer.close()
         workerThread?.quitSafely()
         workerThread = null
         worker = null
