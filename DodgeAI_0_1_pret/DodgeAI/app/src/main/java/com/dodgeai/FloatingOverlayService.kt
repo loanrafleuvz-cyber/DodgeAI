@@ -24,35 +24,45 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.sqrt
 
+/**
+ * Overlay v0.6 preview.
+ *
+ * The current native engine only returns generic motion tracks (x,y,w,h,vx,vy).
+ * It does NOT identify player/enemy/projectile classes. Therefore tracks are
+ * intentionally drawn neutral instead of assigning misleading team colours.
+ */
 class FloatingOverlayService : Service() {
     companion object {
         private const val CHANNEL_ID = "dodgeai_overlay"
         private const val NOTIFICATION_ID = 8
+        private const val TRACK_SIZE = 6
     }
 
     private lateinit var wm: WindowManager
     private var hitboxView: HitboxView? = null
     private var menuView: LinearLayout? = null
     private var menuParams: WindowManager.LayoutParams? = null
-    private var playerStatusView: TextView? = null
+    private var statusView: TextView? = null
+    private var toggleButton: Button? = null
     private var hitboxesEnabled = true
     private var menuExpanded = true
     private var initialized = false
-    @Volatile private var trackedPlayers = FloatArray(0)
+    @Volatile private var tracks = FloatArray(0)
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != CaptureService.ACTION_ANALYSIS) return
-            trackedPlayers = intent.getFloatArrayExtra(CaptureService.EXTRA_PLAYERS) ?: FloatArray(0)
-            val count = trackedPlayers.size / 6
-            playerStatusView?.text = "Zones mobiles détectées : $count"
+            tracks = intent.getFloatArrayExtra(CaptureService.EXTRA_PLAYERS) ?: FloatArray(0)
+            val count = tracks.size / TRACK_SIZE
+            statusView?.text = if (count == 0) {
+                "Aucun mouvement suivi"
+            } else {
+                "$count mouvement(s) suivi(s) • classes non reconnues"
+            }
             hitboxView?.invalidate()
         }
-    }
-
-    override fun onCreate() {
-        super.onCreate()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -72,22 +82,19 @@ class FloatingOverlayService : Service() {
                 NotificationChannel(CHANNEL_ID, "DodgeAI — menu flottant", NotificationManager.IMPORTANCE_LOW)
             )
         }
-        val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("DodgeAI actif")
-                .setContentText("Le menu flottant reste disponible au-dessus du jeu.")
-                .setSmallIcon(android.R.drawable.ic_menu_compass)
-                .setOngoing(true)
-                .build()
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-                .setContentTitle("DodgeAI actif")
-                .setContentText("Le menu flottant reste disponible au-dessus du jeu.")
-                .setSmallIcon(android.R.drawable.ic_menu_compass)
-                .setOngoing(true)
-                .build()
         }
+        val notification = builder
+            .setContentTitle("DodgeAI actif")
+            .setContentText("Suivi visuel expérimental")
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setOngoing(true)
+            .build()
+
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
@@ -120,43 +127,88 @@ class FloatingOverlayService : Service() {
         initialized = true
     }
 
+    private fun addLegendRow(panel: LinearLayout, color: Int, label: String) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 3, 0, 3)
+        }
+        val swatch = View(this).apply { setBackgroundColor(color) }
+        row.addView(swatch, LinearLayout.LayoutParams(12, 12))
+        val text = TextView(this).apply {
+            this.text = label
+            setTextColor(Color.LTGRAY)
+            textSize = 11f
+            setPadding(9, 0, 0, 0)
+        }
+        row.addView(text)
+        panel.addView(row)
+    }
+
     private fun buildMenu() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(22, 16, 22, 16)
-            setBackgroundColor(Color.argb(240, 20, 25, 38))
+            setPadding(18, 14, 18, 14)
+            setBackgroundColor(Color.argb(242, 18, 24, 36))
         }
         val title = TextView(this).apply {
-            text = "DODGEAI • LIVE"
+            text = "DODGEAI  •  V0.6"
             setTextColor(Color.WHITE)
             textSize = 15f
+            setTypeface(null, android.graphics.Typeface.BOLD)
         }
-        playerStatusView = TextView(this).apply {
-            text = "En attente des mouvements à détecter…"
+        statusView = TextView(this).apply {
+            text = "Initialisation du suivi…"
             setTextColor(Color.LTGRAY)
             textSize = 11f
+            setPadding(0, 7, 0, 7)
         }
-        val toggle = Button(this).apply {
-            text = "Hitbox : ACTIVÉE"
+        val legendTitle = TextView(this).apply {
+            text = "AFFICHAGE CIBLE"
+            setTextColor(Color.WHITE)
+            textSize = 10f
+            setPadding(0, 5, 0, 2)
+        }
+        val legend = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        addLegendRow(legend, Color.rgb(50, 220, 110), "Joueur")
+        addLegendRow(legend, Color.rgb(255, 75, 75), "Ennemis")
+        addLegendRow(legend, Color.rgb(255, 210, 45), "Projectiles ennemis")
+
+        val warning = TextView(this).apply {
+            text = "Reconnaissance non intégrée : les pistes restent grises pour éviter les fausses couleurs."
+            setTextColor(Color.rgb(255, 205, 115))
+            textSize = 10f
+            setPadding(0, 8, 0, 8)
+        }
+        toggleButton = Button(this).apply {
+            text = "Pistes : ACTIVÉES"
             setOnClickListener {
                 hitboxesEnabled = !hitboxesEnabled
-                text = if (hitboxesEnabled) "Hitbox : ACTIVÉE" else "Hitbox : DÉSACTIVÉE"
+                text = if (hitboxesEnabled) "Pistes : ACTIVÉES" else "Pistes : DÉSACTIVÉES"
                 hitboxView?.invalidate()
             }
         }
         val minimize = Button(this).apply {
-            text = "Réduire le menu"
+            text = "Réduire"
             setOnClickListener {
                 menuExpanded = !menuExpanded
-                playerStatusView?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
-                toggle.visibility = if (menuExpanded) View.VISIBLE else View.GONE
-                text = if (menuExpanded) "Réduire le menu" else "Ouvrir le menu"
+                statusView?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
+                legendTitle.visibility = if (menuExpanded) View.VISIBLE else View.GONE
+                legend.visibility = if (menuExpanded) View.VISIBLE else View.GONE
+                warning.visibility = if (menuExpanded) View.VISIBLE else View.GONE
+                toggleButton?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
+                text = if (menuExpanded) "Réduire" else "Ouvrir"
             }
         }
+
         panel.addView(title)
-        panel.addView(playerStatusView)
-        panel.addView(toggle)
+        panel.addView(statusView)
+        panel.addView(legendTitle)
+        panel.addView(legend)
+        panel.addView(warning)
+        panel.addView(toggleButton)
         panel.addView(minimize)
+
         menuView = panel
         menuParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -198,44 +250,38 @@ class FloatingOverlayService : Service() {
     }
 
     private inner class HitboxView(context: Context) : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 4f
-            color = Color.GREEN
+            strokeWidth = 3.5f
+            color = Color.rgb(185, 195, 210)
         }
-        private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.GREEN
-            textSize = 30f
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
+            textSize = 24f
+            color = Color.rgb(225, 230, 238)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
         }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             if (!hitboxesEnabled || width <= 0 || height <= 0) return
-            val values = trackedPlayers
-            val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f }
-            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.FILL
-                textSize = 27f
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-            }
+            val values = tracks
             var i = 0
             while (i + 5 < values.size) {
                 val cx = values[i] * width
                 val cy = values[i + 1] * height
-                val halfW = (values[i + 2] * width * 0.5f).coerceAtLeast(18f)
-                val halfH = (values[i + 3] * height * 0.5f).coerceAtLeast(22f)
+                val halfW = (values[i + 2] * width * 0.5f).coerceAtLeast(12f)
+                val halfH = (values[i + 3] * height * 0.5f).coerceAtLeast(14f)
                 val vx = values[i + 4]
                 val vy = values[i + 5]
-                val speed = kotlin.math.sqrt(vx * vx + vy * vy)
-                boxPaint.color = Color.WHITE
-                textPaint.color = Color.WHITE
-                val box = RectF(cx-halfW, cy-halfH, cx+halfW, cy+halfH)
-                canvas.drawRoundRect(box, 8f, 8f, boxPaint)
-                val caption = "MOUVEMENT #${i / 6 + 1}  ${String.format("%.2f", speed)}"
-                canvas.drawText(caption, box.left, (box.top - 8f).coerceAtLeast(28f), textPaint)
-                if (speed > 0.015f) canvas.drawLine(cx, cy, cx + vx * width * 0.22f, cy + vy * height * 0.22f, boxPaint)
-                i += 6
+                val speed = sqrt(vx * vx + vy * vy)
+                val box = RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+                canvas.drawRoundRect(box, 7f, 7f, boxPaint)
+                canvas.drawText("NON CLASSÉ", box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
+                if (speed > 0.015f) {
+                    canvas.drawLine(cx, cy, cx + vx * width * 0.20f, cy + vy * height * 0.20f, boxPaint)
+                }
+                i += TRACK_SIZE
             }
         }
     }
@@ -246,6 +292,7 @@ class FloatingOverlayService : Service() {
             hitboxView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
             menuView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         }
+        initialized = false
         hitboxView = null
         menuView = null
         super.onDestroy()
