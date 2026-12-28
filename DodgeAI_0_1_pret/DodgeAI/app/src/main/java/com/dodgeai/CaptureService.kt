@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -33,6 +34,8 @@ class CaptureService : Service() {
         const val EXTRA_PLAYER_Y = "playerY"
         const val EXTRA_OCR_TEXT = "ocrText"
         const val EXTRA_PLAYERS = "players"
+        const val EXTRA_DETECTIONS = "detections"
+        const val EXTRA_VISION_READY = "visionReady"
     }
 
     private var projection: MediaProjection? = null
@@ -43,6 +46,8 @@ class CaptureService : Service() {
     private val running = AtomicBoolean(false)
     private var lastNs = 0L
     private var lastBroadcastNs = 0L
+    private var lastVisionNs = 0L
+    private var visionDetector: VisionDetector? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running.get()) return START_NOT_STICKY
@@ -52,6 +57,7 @@ class CaptureService : Service() {
             ?: run { stopSelf(); return START_NOT_STICKY }
 
         createNotification()
+        visionDetector = VisionDetector(this)
         workerThread = HandlerThread("DodgeAI-FrameWorker").also { it.start() }
         worker = Handler(workerThread!!.looper)
 
@@ -103,6 +109,29 @@ class CaptureService : Service() {
             bytes, image.width, image.height, plane.rowStride,
             -1f, -1f, 0f, 0f, dt
         )
+        var detections = FloatArray(0)
+        val detector = visionDetector
+        if (detector?.isReady == true && now - lastVisionNs >= 180_000_000L) {
+            lastVisionNs = now
+            val pixels = IntArray(image.width * image.height)
+            for (y in 0 until image.height) {
+                val row = y * plane.rowStride
+                for (x in 0 until image.width) {
+                    val k = row + x * 4
+                    val r = bytes[k].toInt() and 255
+                    val g = bytes[k + 1].toInt() and 255
+                    val b = bytes[k + 2].toInt() and 255
+                    val a = bytes[k + 3].toInt() and 255
+                    pixels[y * image.width + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                }
+            }
+            val bitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+            bitmap.setPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+            detections = detector.detect(bitmap).flatMap {
+                listOf(it.x, it.y, it.w, it.h, it.classId.toFloat(), it.confidence)
+            }.toFloatArray()
+            bitmap.recycle()
+        }
         if (result.isNotEmpty() && now - lastBroadcastNs >= 100_000_000L) {
             lastBroadcastNs = now
             val count = result[0].toInt().coerceIn(0, 70)
@@ -111,8 +140,10 @@ class CaptureService : Service() {
                 putExtra(EXTRA_PROJECTILES, count)
                 putExtra(EXTRA_THREAT, 0f)
                 putExtra(EXTRA_PLAYER_FOUND, false)
-                putExtra(EXTRA_OCR_TEXT, "Analyse du mouvement en cours")
+                putExtra(EXTRA_OCR_TEXT, if (detector?.isReady == true) "Détection IA active" else "Modèle IA absent — suivi mouvement")
                 putExtra(EXTRA_PLAYERS, packed)
+                putExtra(EXTRA_DETECTIONS, detections)
+                putExtra(EXTRA_VISION_READY, detector?.isReady == true)
             })
         }
     }
@@ -153,6 +184,8 @@ class CaptureService : Service() {
         reader?.close()
         projection?.stop()
         NativeEngine.reset()
+        visionDetector?.close()
+        visionDetector = null
         workerThread?.quitSafely()
         workerThread = null
         worker = null
