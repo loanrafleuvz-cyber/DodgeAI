@@ -47,6 +47,7 @@ class CaptureService : Service() {
     private var lastNs = 0L
     private var lastBroadcastNs = 0L
     private var lastVisionNs = 0L
+    private var lastDetections = FloatArray(0)
     private var visionDetector: VisionDetector? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -127,11 +128,12 @@ class CaptureService : Service() {
             }
             val bitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
             bitmap.setPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
-            detections = detector.detect(bitmap).flatMap {
+            lastDetections = detector.detect(bitmap).flatMap {
                 listOf(it.x, it.y, it.w, it.h, it.classId.toFloat(), it.confidence)
             }.toFloatArray()
             bitmap.recycle()
         }
+        detections = lastDetections
         if (result.isNotEmpty() && now - lastBroadcastNs >= 100_000_000L) {
             lastBroadcastNs = now
             val count = result[0].toInt().coerceIn(0, 70)
@@ -186,6 +188,7 @@ class CaptureService : Service() {
         NativeEngine.reset()
         visionDetector?.close()
         visionDetector = null
+        lastDetections = FloatArray(0)
         workerThread?.quitSafely()
         workerThread = null
         worker = null
