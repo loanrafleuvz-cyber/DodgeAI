@@ -46,6 +46,7 @@ class FloatingOverlayService : Service() {
     private var menuParams: WindowManager.LayoutParams? = null
     private var statusView: TextView? = null
     private var toggleButton: Button? = null
+    private var warningView: TextView? = null
     private var hitboxesEnabled = true
     private var menuExpanded = true
     private var initialized = false
@@ -64,10 +65,10 @@ class FloatingOverlayService : Service() {
             captureWidth = intent.getIntExtra(CaptureService.EXTRA_CAPTURE_WIDTH, 0)
             captureHeight = intent.getIntExtra(CaptureService.EXTRA_CAPTURE_HEIGHT, 0)
             val count = if (visionReady) detections.size / 6 else tracks.size / TRACK_SIZE
-            statusView?.text = if (count == 0) {
-                "Aucun mouvement suivi"
-            } else {
-                if (visionReady) "$count objet(s) reconnu(s) par IA" else "$count mouvement(s) suivi(s) • modèle IA absent"
+            statusView?.text = if (visionReady) "$count détection(s) IA • écran ${captureWidth}×${captureHeight}" else "IA inactive • aucune hitbox fiable affichée"
+            warningView?.apply {
+                text = if (visionReady) "Modèle IA chargé. Les boîtes sont des estimations visuelles à vérifier en jeu." else "Modèle absent ou incompatible. Ajoute le modèle DodgeAI entraîné dans assets/dodgeai_yolo.tflite."
+                setTextColor(if (visionReady) Color.rgb(120, 220, 150) else Color.rgb(255, 205, 115))
             }
             hitboxView?.invalidate()
         }
@@ -160,7 +161,7 @@ class FloatingOverlayService : Service() {
             setBackgroundColor(Color.argb(242, 18, 24, 36))
         }
         val title = TextView(this).apply {
-            text = "DODGEAI  •  V0.6"
+            text = "DODGEAI  •  V0.9"
             setTextColor(Color.WHITE)
             textSize = 15f
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -180,10 +181,11 @@ class FloatingOverlayService : Service() {
         val legend = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         addLegendRow(legend, Color.rgb(50, 220, 110), "Joueur")
         addLegendRow(legend, Color.rgb(255, 75, 75), "Ennemis")
+        addLegendRow(legend, Color.rgb(65, 155, 255), "Alliés et tirs alliés")
         addLegendRow(legend, Color.rgb(255, 210, 45), "Projectiles ennemis")
 
-        val warning = TextView(this).apply {
-            text = "Le modèle dodgeai_yolo.tflite doit être installé dans assets pour activer les couleurs IA."
+        warningView = TextView(this).apply {
+            text = "Chargement du modèle IA…"
             setTextColor(Color.rgb(255, 205, 115))
             textSize = 10f
             setPadding(0, 8, 0, 8)
@@ -203,7 +205,7 @@ class FloatingOverlayService : Service() {
                 statusView?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
                 legendTitle.visibility = if (menuExpanded) View.VISIBLE else View.GONE
                 legend.visibility = if (menuExpanded) View.VISIBLE else View.GONE
-                warning.visibility = if (menuExpanded) View.VISIBLE else View.GONE
+                warningView?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
                 toggleButton?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
                 text = if (menuExpanded) "Réduire" else "Ouvrir"
             }
@@ -213,7 +215,7 @@ class FloatingOverlayService : Service() {
         panel.addView(statusView)
         panel.addView(legendTitle)
         panel.addView(legend)
-        panel.addView(warning)
+        panel.addView(warningView)
         panel.addView(toggleButton)
         panel.addView(minimize)
 
@@ -307,29 +309,6 @@ class FloatingOverlayService : Service() {
                     }
                     canvas.drawText("$label ${(confidence * 100).toInt()}%", box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
                     i += 6
-                }
-            } else {
-                val values = tracks
-                boxPaint.color = Color.rgb(185, 195, 210)
-                textPaint.color = Color.rgb(225, 230, 238)
-                var i = 0
-                while (i + 5 < values.size) {
-                    val sourceW = captureWidth.takeIf { it > 0 }?.toFloat() ?: width.toFloat()
-                    val sourceH = captureHeight.takeIf { it > 0 }?.toFloat() ?: height.toFloat()
-                    val sx = width.toFloat() / sourceW
-                    val sy = height.toFloat() / sourceH
-                    val cx = values[i] * sourceW * sx
-                    val cy = values[i + 1] * sourceH * sy
-                    val halfW = (values[i + 2] * sourceW * sx * 0.5f).coerceAtLeast(12f)
-                    val halfH = (values[i + 3] * sourceH * sy * 0.5f).coerceAtLeast(14f)
-                    val vx = values[i + 4]
-                    val vy = values[i + 5]
-                    val speed = sqrt(vx * vx + vy * vy)
-                    val box = RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
-                    canvas.drawRoundRect(box, 7f, 7f, boxPaint)
-                    canvas.drawText("NON CLASSÉ", box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
-                    if (speed > 0.015f) canvas.drawLine(cx, cy, cx + vx * width * 0.20f, cy + vy * height * 0.20f, boxPaint)
-                    i += TRACK_SIZE
                 }
             }
         }
