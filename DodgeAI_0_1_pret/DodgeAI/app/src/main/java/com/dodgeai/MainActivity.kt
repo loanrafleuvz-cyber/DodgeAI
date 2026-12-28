@@ -25,6 +25,7 @@ class MainActivity : AppCompatActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != CaptureService.ACTION_ANALYSIS) return
             val count = intent.getIntExtra(CaptureService.EXTRA_PROJECTILES, 0)
+            val players = intent.getFloatArrayExtra(CaptureService.EXTRA_PLAYERS)?.size?.div(6) ?: 0
             val threat = intent.getFloatExtra(CaptureService.EXTRA_THREAT, 0f)
             val playerFound = intent.getBooleanExtra(CaptureService.EXTRA_PLAYER_FOUND, false)
             val playerStatus = if (playerFound) "🟢 Fs astral détecté" else "Recherche du pseudo vert Fs astral…"
@@ -88,7 +89,7 @@ class MainActivity : AppCompatActivity() {
             }
             startForegroundService(service)
             startForegroundService(Intent(this, FloatingOverlayService::class.java))
-            status.text = "Capture active. Le menu flottant DodgeAI apparaît par-dessus le jeu. Hitbox verte estimée par OCR."
+            status.text = "Capture active. Suivi expérimental des personnages via les étiquettes colorées et leurs déplacements."
         } else if (requestCode == requestCapture) status.text = "Autorisation de capture refusée."
     }
 }
