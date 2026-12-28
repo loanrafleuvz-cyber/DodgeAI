@@ -52,6 +52,8 @@ class FloatingOverlayService : Service() {
     @Volatile private var tracks = FloatArray(0)
     @Volatile private var detections = FloatArray(0)
     @Volatile private var visionReady = false
+    @Volatile private var captureWidth = 0
+    @Volatile private var captureHeight = 0
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -59,6 +61,8 @@ class FloatingOverlayService : Service() {
             tracks = intent.getFloatArrayExtra(CaptureService.EXTRA_PLAYERS) ?: FloatArray(0)
             detections = intent.getFloatArrayExtra(CaptureService.EXTRA_DETECTIONS) ?: FloatArray(0)
             visionReady = intent.getBooleanExtra(CaptureService.EXTRA_VISION_READY, false)
+            captureWidth = intent.getIntExtra(CaptureService.EXTRA_CAPTURE_WIDTH, 0)
+            captureHeight = intent.getIntExtra(CaptureService.EXTRA_CAPTURE_HEIGHT, 0)
             val count = if (visionReady) detections.size / 6 else tracks.size / TRACK_SIZE
             statusView?.text = if (count == 0) {
                 "Aucun mouvement suivi"
@@ -273,10 +277,14 @@ class FloatingOverlayService : Service() {
                 val values = detections
                 var i = 0
                 while (i + 5 < values.size) {
-                    val cx = values[i] * width
-                    val cy = values[i + 1] * height
-                    val halfW = (values[i + 2] * width * 0.5f).coerceAtLeast(5f)
-                    val halfH = (values[i + 3] * height * 0.5f).coerceAtLeast(5f)
+                    val sourceW = captureWidth.takeIf { it > 0 }?.toFloat() ?: width.toFloat()
+                    val sourceH = captureHeight.takeIf { it > 0 }?.toFloat() ?: height.toFloat()
+                    val sx = width.toFloat() / sourceW
+                    val sy = height.toFloat() / sourceH
+                    val cx = values[i] * sourceW * sx
+                    val cy = values[i + 1] * sourceH * sy
+                    val halfW = (values[i + 2] * sourceW * sx * 0.5f).coerceAtLeast(5f)
+                    val halfH = (values[i + 3] * sourceH * sy * 0.5f).coerceAtLeast(5f)
                     val classId = values[i + 4].toInt()
                     val confidence = values[i + 5]
                     boxPaint.color = when (classId) {
@@ -306,10 +314,14 @@ class FloatingOverlayService : Service() {
                 textPaint.color = Color.rgb(225, 230, 238)
                 var i = 0
                 while (i + 5 < values.size) {
-                    val cx = values[i] * width
-                    val cy = values[i + 1] * height
-                    val halfW = (values[i + 2] * width * 0.5f).coerceAtLeast(12f)
-                    val halfH = (values[i + 3] * height * 0.5f).coerceAtLeast(14f)
+                    val sourceW = captureWidth.takeIf { it > 0 }?.toFloat() ?: width.toFloat()
+                    val sourceH = captureHeight.takeIf { it > 0 }?.toFloat() ?: height.toFloat()
+                    val sx = width.toFloat() / sourceW
+                    val sy = height.toFloat() / sourceH
+                    val cx = values[i] * sourceW * sx
+                    val cy = values[i + 1] * sourceH * sy
+                    val halfW = (values[i + 2] * sourceW * sx * 0.5f).coerceAtLeast(12f)
+                    val halfH = (values[i + 3] * sourceH * sy * 0.5f).coerceAtLeast(14f)
                     val vx = values[i + 4]
                     val vy = values[i + 5]
                     val speed = sqrt(vx * vx + vy * vy)
