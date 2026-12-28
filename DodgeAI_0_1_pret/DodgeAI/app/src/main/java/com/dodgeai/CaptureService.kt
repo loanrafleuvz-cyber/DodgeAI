@@ -117,10 +117,11 @@ class CaptureService : Service() {
         if (detector?.isReady == true && now - lastVisionNs >= 180_000_000L) {
             lastVisionNs = now
             val pixels = IntArray(image.width * image.height)
+            val pixelStride = plane.pixelStride
             for (y in 0 until image.height) {
                 val row = y * plane.rowStride
                 for (x in 0 until image.width) {
-                    val k = row + x * 4
+                    val k = row + x * pixelStride
                     val r = bytes[k].toInt() and 255
                     val g = bytes[k + 1].toInt() and 255
                     val b = bytes[k + 2].toInt() and 255
