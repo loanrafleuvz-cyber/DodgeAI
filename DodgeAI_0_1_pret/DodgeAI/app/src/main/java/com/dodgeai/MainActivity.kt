@@ -87,7 +87,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra("projectionData", data)
             }
             startForegroundService(service)
-            startService(Intent(this, FloatingOverlayService::class.java))
+            startForegroundService(Intent(this, FloatingOverlayService::class.java))
             status.text = "Capture active. Le menu flottant DodgeAI apparaît par-dessus le jeu. Hitbox verte estimée par OCR."
         } else if (requestCode == requestCapture) status.text = "Autorisation de capture refusée."
     }
