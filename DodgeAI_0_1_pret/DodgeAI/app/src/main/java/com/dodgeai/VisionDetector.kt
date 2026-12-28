@@ -58,8 +58,8 @@ class VisionDetector(context: Context) : AutoCloseable {
         val dims = shape.lastOrNull() ?: return emptyList()
         val candidates = shape.getOrNull(shape.size - 2) ?: return emptyList()
         val channelsFirst = candidates == 4 + CLASS_COUNT
-        val channelCount = if (channelsFirst) dims else candidates
-        val candidateCount = if (channelsFirst) candidates else dims
+        val channelCount = if (channelsFirst) candidates else dims
+        val candidateCount = if (channelsFirst) dims else candidates
         if (channelCount < 4 + CLASS_COUNT || candidateCount <= 0) return emptyList()
         val output = Array(1) { Array(channelCount) { FloatArray(candidateCount) } }
         engine.run(input, output)
