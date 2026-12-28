@@ -49,10 +49,12 @@ class FloatingOverlayService : Service() {
             playerFound = intent.getBooleanExtra(CaptureService.EXTRA_PLAYER_FOUND, false)
             playerX = intent.getFloatExtra(CaptureService.EXTRA_PLAYER_X, -1f)
             playerY = intent.getFloatExtra(CaptureService.EXTRA_PLAYER_Y, -1f)
+            val ocrText = intent.getStringExtra(CaptureService.EXTRA_OCR_TEXT)
+                ?.take(90) ?: "Aucun retour OCR"
             playerStatusView?.text = if (validPlayerPosition()) {
                 "🟢 Fs astral détecté • hitbox affichée"
             } else {
-                "Recherche du pseudo vert Fs astral…"
+                "Pseudo non détecté • OCR : $ocrText"
             }
             hitboxView?.invalidate()
         }
