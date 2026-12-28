@@ -50,16 +50,20 @@ class FloatingOverlayService : Service() {
     private var menuExpanded = true
     private var initialized = false
     @Volatile private var tracks = FloatArray(0)
+    @Volatile private var detections = FloatArray(0)
+    @Volatile private var visionReady = false
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != CaptureService.ACTION_ANALYSIS) return
             tracks = intent.getFloatArrayExtra(CaptureService.EXTRA_PLAYERS) ?: FloatArray(0)
-            val count = tracks.size / TRACK_SIZE
+            detections = intent.getFloatArrayExtra(CaptureService.EXTRA_DETECTIONS) ?: FloatArray(0)
+            visionReady = intent.getBooleanExtra(CaptureService.EXTRA_VISION_READY, false)
+            val count = if (visionReady) detections.size / 6 else tracks.size / TRACK_SIZE
             statusView?.text = if (count == 0) {
                 "Aucun mouvement suivi"
             } else {
-                "$count mouvement(s) suivi(s) • classes non reconnues"
+                if (visionReady) "$count objet(s) reconnu(s) par IA" else "$count mouvement(s) suivi(s) • modèle IA absent"
             }
             hitboxView?.invalidate()
         }
@@ -175,7 +179,7 @@ class FloatingOverlayService : Service() {
         addLegendRow(legend, Color.rgb(255, 210, 45), "Projectiles ennemis")
 
         val warning = TextView(this).apply {
-            text = "Reconnaissance non intégrée : les pistes restent grises pour éviter les fausses couleurs."
+            text = "Le modèle dodgeai_yolo.tflite doit être installé dans assets pour activer les couleurs IA."
             setTextColor(Color.rgb(255, 205, 115))
             textSize = 10f
             setPadding(0, 8, 0, 8)
@@ -265,23 +269,56 @@ class FloatingOverlayService : Service() {
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             if (!hitboxesEnabled || width <= 0 || height <= 0) return
-            val values = tracks
-            var i = 0
-            while (i + 5 < values.size) {
-                val cx = values[i] * width
-                val cy = values[i + 1] * height
-                val halfW = (values[i + 2] * width * 0.5f).coerceAtLeast(12f)
-                val halfH = (values[i + 3] * height * 0.5f).coerceAtLeast(14f)
-                val vx = values[i + 4]
-                val vy = values[i + 5]
-                val speed = sqrt(vx * vx + vy * vy)
-                val box = RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
-                canvas.drawRoundRect(box, 7f, 7f, boxPaint)
-                canvas.drawText("NON CLASSÉ", box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
-                if (speed > 0.015f) {
-                    canvas.drawLine(cx, cy, cx + vx * width * 0.20f, cy + vy * height * 0.20f, boxPaint)
+            if (visionReady) {
+                val values = detections
+                var i = 0
+                while (i + 5 < values.size) {
+                    val cx = values[i] * width
+                    val cy = values[i + 1] * height
+                    val halfW = (values[i + 2] * width * 0.5f).coerceAtLeast(5f)
+                    val halfH = (values[i + 3] * height * 0.5f).coerceAtLeast(5f)
+                    val classId = values[i + 4].toInt()
+                    val confidence = values[i + 5]
+                    boxPaint.color = when (classId) {
+                        0 -> Color.rgb(50, 220, 110)
+                        1 -> Color.rgb(255, 75, 75)
+                        2, 4 -> Color.rgb(65, 155, 255)
+                        3 -> Color.rgb(255, 210, 45)
+                        else -> Color.LTGRAY
+                    }
+                    textPaint.color = boxPaint.color
+                    val box = RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+                    canvas.drawRoundRect(box, 7f, 7f, boxPaint)
+                    val label = when (classId) {
+                        0 -> "JOUEUR"
+                        1 -> "ENNEMI"
+                        2 -> "ALLIÉ"
+                        3 -> "PROJECTILE"
+                        4 -> "TIR ALLIÉ"
+                        else -> "OBJET"
+                    }
+                    canvas.drawText("$label ${(confidence * 100).toInt()}%", box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
+                    i += 6
                 }
-                i += TRACK_SIZE
+            } else {
+                val values = tracks
+                boxPaint.color = Color.rgb(185, 195, 210)
+                textPaint.color = Color.rgb(225, 230, 238)
+                var i = 0
+                while (i + 5 < values.size) {
+                    val cx = values[i] * width
+                    val cy = values[i + 1] * height
+                    val halfW = (values[i + 2] * width * 0.5f).coerceAtLeast(12f)
+                    val halfH = (values[i + 3] * height * 0.5f).coerceAtLeast(14f)
+                    val vx = values[i + 4]
+                    val vy = values[i + 5]
+                    val speed = sqrt(vx * vx + vy * vy)
+                    val box = RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+                    canvas.drawRoundRect(box, 7f, 7f, boxPaint)
+                    canvas.drawText("NON CLASSÉ", box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
+                    if (speed > 0.015f) canvas.drawLine(cx, cy, cx + vx * width * 0.20f, cy + vy * height * 0.20f, boxPaint)
+                    i += TRACK_SIZE
+                }
             }
         }
     }
