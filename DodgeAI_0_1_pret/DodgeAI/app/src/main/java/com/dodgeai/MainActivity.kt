@@ -24,7 +24,9 @@ class MainActivity : AppCompatActivity() {
             if (intent?.action != CaptureService.ACTION_ANALYSIS) return
             val count = intent.getIntExtra(CaptureService.EXTRA_PROJECTILES, 0)
             val threat = intent.getFloatExtra(CaptureService.EXTRA_THREAT, 0f)
-            metrics.text = "Objets suivis : $count\nRisque estimé : ${(threat * 100).toInt()} %"
+            val playerFound = intent.getBooleanExtra(CaptureService.EXTRA_PLAYER_FOUND, false)
+            val playerStatus = if (playerFound) "🟢 Fs astral détecté" else "Recherche du pseudo vert Fs astral…"
+            metrics.text = "$playerStatus\nObjets suivis : $count\nRisque estimé : ${(threat * 100).toInt()} %"
         }
     }
 
@@ -32,7 +34,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(36, 48, 36, 36) }
         status = TextView(this).apply {
-            text = "DodgeAI 0.2 — moteur expérimental\n\nL'analyse d'écran fonctionne avec ton autorisation. Le personnage doit encore être localisé avant que les risques autour de lui puissent être calculés."
+            text = "DodgeAI 0.3 — détection expérimentale\n\nAutorise la capture d'écran, puis lance Brawl Stars. DodgeAI recherche le pseudo vert « Fs astral ». Aucun mouvement tactile n'est envoyé au jeu."
             textSize = 17f
         }
         metrics = TextView(this).apply { text = "Aucune analyse en cours."; textSize = 16f; setPadding(0, 28, 0, 28) }
@@ -45,7 +47,11 @@ class MainActivity : AppCompatActivity() {
         }
         val stop = Button(this).apply {
             text = "Arrêter l'analyse"
-            setOnClickListener { stopService(Intent(this@MainActivity, CaptureService::class.java)); status.text = "Analyse arrêtée."; metrics.text = "Aucune analyse en cours." }
+            setOnClickListener {
+                stopService(Intent(this@MainActivity, CaptureService::class.java))
+                status.text = "Analyse arrêtée."
+                metrics.text = "Aucune analyse en cours."
+            }
         }
         layout.addView(status); layout.addView(metrics); layout.addView(start); layout.addView(stop)
         setContentView(layout)
@@ -68,9 +74,12 @@ class MainActivity : AppCompatActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == requestCapture && resultCode == Activity.RESULT_OK && data != null) {
-            val service = Intent(this, CaptureService::class.java).apply { putExtra("resultCode", resultCode); putExtra("projectionData", data) }
+            val service = Intent(this, CaptureService::class.java).apply {
+                putExtra("resultCode", resultCode)
+                putExtra("projectionData", data)
+            }
             startForegroundService(service)
-            status.text = "Capture active. Le suivi des objets est expérimental; le contrôle tactile n'est pas activé."
+            status.text = "Capture active. Recherche OCR du pseudo vert Fs astral; le suivi et la position doivent encore être validés en partie."
         } else if (requestCode == requestCapture) status.text = "Autorisation de capture refusée."
     }
 }
