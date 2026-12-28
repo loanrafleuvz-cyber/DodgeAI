@@ -39,22 +39,14 @@ class FloatingOverlayService : Service() {
     private var hitboxesEnabled = true
     private var menuExpanded = true
     private var initialized = false
-    @Volatile private var playerX = -1f
-    @Volatile private var playerY = -1f
-    @Volatile private var playerFound = false
     @Volatile private var trackedPlayers = FloatArray(0)
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != CaptureService.ACTION_ANALYSIS) return
-            playerFound = intent.getBooleanExtra(CaptureService.EXTRA_PLAYER_FOUND, false)
-            playerX = intent.getFloatExtra(CaptureService.EXTRA_PLAYER_X, -1f)
-            playerY = intent.getFloatExtra(CaptureService.EXTRA_PLAYER_Y, -1f)
             trackedPlayers = intent.getFloatArrayExtra(CaptureService.EXTRA_PLAYERS) ?: FloatArray(0)
             val count = trackedPlayers.size / 6
-            val ocrText = intent.getStringExtra(CaptureService.EXTRA_OCR_TEXT)?.take(70) ?: "Aucun retour OCR"
-            playerStatusView?.text = "Personnages suivis : $count (vert/bleu/rouge)" +
-                if (count == 0) "\\nLecture OCR : $ocrText" else ""
+            playerStatusView?.text = "Zones mobiles détectées : $count"
             hitboxView?.invalidate()
         }
     }
@@ -140,7 +132,7 @@ class FloatingOverlayService : Service() {
             textSize = 15f
         }
         playerStatusView = TextView(this).apply {
-            text = "Recherche du pseudo vert Fs astral…"
+            text = "En attente des mouvements à détecter…"
             setTextColor(Color.LTGRAY)
             textSize = 11f
         }
@@ -152,25 +144,18 @@ class FloatingOverlayService : Service() {
                 hitboxView?.invalidate()
             }
         }
-        val unavailable = TextView(this).apply {
-            text = "🔵 Alliés / 🔴 Ennemis : détection à développer"
-            setTextColor(Color.LTGRAY)
-            textSize = 11f
-        }
         val minimize = Button(this).apply {
             text = "Réduire le menu"
             setOnClickListener {
                 menuExpanded = !menuExpanded
                 playerStatusView?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
                 toggle.visibility = if (menuExpanded) View.VISIBLE else View.GONE
-                unavailable.visibility = if (menuExpanded) View.VISIBLE else View.GONE
                 text = if (menuExpanded) "Réduire le menu" else "Ouvrir le menu"
             }
         }
         panel.addView(title)
         panel.addView(playerStatusView)
         panel.addView(toggle)
-        panel.addView(unavailable)
         panel.addView(minimize)
         menuView = panel
         menuParams = WindowManager.LayoutParams(
@@ -212,10 +197,6 @@ class FloatingOverlayService : Service() {
         wm.addView(panel, menuParams)
     }
 
-    private fun validPlayerPosition(): Boolean =
-        playerFound && playerX.isFinite() && playerY.isFinite() &&
-            playerX in 0f..1f && playerY in 0f..1f
-
     private inner class HitboxView(context: Context) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -244,15 +225,16 @@ class FloatingOverlayService : Service() {
                 val cy = values[i + 1] * height
                 val halfW = (values[i + 2] * width * 0.5f).coerceAtLeast(18f)
                 val halfH = (values[i + 3] * height * 0.5f).coerceAtLeast(22f)
-                val team = values[i + 4].toInt()
-                val id = values[i + 5].toInt()
-                val color = when (team) { 1 -> Color.GREEN; 2 -> Color.BLUE; 3 -> Color.RED; else -> Color.WHITE }
-                boxPaint.color = color
-                textPaint.color = color
+                val vx = values[i + 4]
+                val vy = values[i + 5]
+                val speed = kotlin.math.sqrt(vx * vx + vy * vy)
+                boxPaint.color = Color.WHITE
+                textPaint.color = Color.WHITE
                 val box = RectF(cx-halfW, cy-halfH, cx+halfW, cy+halfH)
                 canvas.drawRoundRect(box, 8f, 8f, boxPaint)
-                val caption = when(team) { 1 -> "TOI"; 2 -> "ALLIÉ"; 3 -> "ENNEMI"; else -> "JOUEUR" } + " #$id"
+                val caption = "MOUVEMENT #${i / 6 + 1}  ${String.format(\"%.2f\", speed)}"
                 canvas.drawText(caption, box.left, (box.top - 8f).coerceAtLeast(28f), textPaint)
+                if (speed > 0.015f) canvas.drawLine(cx, cy, cx + vx * width * 0.22f, cy + vy * height * 0.22f, boxPaint)
                 i += 6
             }
         }
