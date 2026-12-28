@@ -1,9 +1,12 @@
 package com.dodgeai
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Button
 import android.widget.LinearLayout
@@ -13,17 +16,26 @@ import androidx.appcompat.app.AppCompatActivity
 class MainActivity : AppCompatActivity() {
     private val requestCapture = 4102
     private lateinit var status: TextView
+    private lateinit var metrics: TextView
+    private var receiverRegistered = false
+
+    private val analysisReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != CaptureService.ACTION_ANALYSIS) return
+            val count = intent.getIntExtra(CaptureService.EXTRA_PROJECTILES, 0)
+            val threat = intent.getFloatExtra(CaptureService.EXTRA_THREAT, 0f)
+            metrics.text = "Objets suivis : $count\nRisque estimé : ${(threat * 100).toInt()} %"
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(36, 48, 36, 36)
-        }
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(36, 48, 36, 36) }
         status = TextView(this).apply {
-            text = "DodgeAI prototype 0.1\n\nCapture vidéo uniquement : aucun geste n'est injecté dans le jeu.\n\nCalibrage du personnage et des couleurs à effectuer."
+            text = "DodgeAI 0.2 — moteur expérimental\n\nL'analyse d'écran fonctionne avec ton autorisation. Le personnage doit encore être localisé avant que les risques autour de lui puissent être calculés."
             textSize = 17f
         }
+        metrics = TextView(this).apply { text = "Aucune analyse en cours."; textSize = 16f; setPadding(0, 28, 0, 28) }
         val start = Button(this).apply {
             text = "Démarrer l'analyse d'écran"
             setOnClickListener {
@@ -33,21 +45,32 @@ class MainActivity : AppCompatActivity() {
         }
         val stop = Button(this).apply {
             text = "Arrêter l'analyse"
-            setOnClickListener { stopService(Intent(this@MainActivity, CaptureService::class.java)); status.text = "Analyse arrêtée." }
+            setOnClickListener { stopService(Intent(this@MainActivity, CaptureService::class.java)); status.text = "Analyse arrêtée."; metrics.text = "Aucune analyse en cours." }
         }
-        layout.addView(status); layout.addView(start); layout.addView(stop)
+        layout.addView(status); layout.addView(metrics); layout.addView(start); layout.addView(stop)
         setContentView(layout)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter(CaptureService.ACTION_ANALYSIS)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(analysisReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else { @Suppress("DEPRECATION") registerReceiver(analysisReceiver, filter) }
+        receiverRegistered = true
+    }
+
+    override fun onStop() {
+        if (receiverRegistered) { unregisterReceiver(analysisReceiver); receiverRegistered = false }
+        super.onStop()
     }
 
     @Deprecated("Prototype uses activity result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == requestCapture && resultCode == Activity.RESULT_OK && data != null) {
-            val service = Intent(this, CaptureService::class.java).apply {
-                putExtra("resultCode", resultCode); putExtra("projectionData", data)
-            }
+            val service = Intent(this, CaptureService::class.java).apply { putExtra("resultCode", resultCode); putExtra("projectionData", data) }
             startForegroundService(service)
-            status.text = "Capture active. Le moteur estime les menaces; aucune commande tactile n'est envoyée."
-        }
+            status.text = "Capture active. Le suivi des objets est expérimental; le contrôle tactile n'est pas activé."
+        } else if (requestCode == requestCapture) status.text = "Autorisation de capture refusée."
     }
 }
