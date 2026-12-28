@@ -8,6 +8,8 @@ import android.content.IntentFilter
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.net.Uri
+import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -41,6 +43,11 @@ class MainActivity : AppCompatActivity() {
         val start = Button(this).apply {
             text = "Démarrer l'analyse d'écran"
             setOnClickListener {
+                if (!Settings.canDrawOverlays(this@MainActivity)) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                    status.text = "Autorise l'affichage par-dessus les autres applications, puis appuie encore sur Démarrer."
+                    return@setOnClickListener
+                }
                 val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 startActivityForResult(manager.createScreenCaptureIntent(), requestCapture)
             }
@@ -49,6 +56,7 @@ class MainActivity : AppCompatActivity() {
             text = "Arrêter l'analyse"
             setOnClickListener {
                 stopService(Intent(this@MainActivity, CaptureService::class.java))
+                stopService(Intent(this@MainActivity, FloatingOverlayService::class.java))
                 status.text = "Analyse arrêtée."
                 metrics.text = "Aucune analyse en cours."
             }
@@ -79,7 +87,8 @@ class MainActivity : AppCompatActivity() {
                 putExtra("projectionData", data)
             }
             startForegroundService(service)
-            status.text = "Capture active. Recherche OCR du pseudo vert Fs astral; le suivi et la position doivent encore être validés en partie."
+            startService(Intent(this, FloatingOverlayService::class.java))
+            status.text = "Capture active. Le menu flottant DodgeAI apparaît par-dessus le jeu. Hitbox verte estimée par OCR."
         } else if (requestCode == requestCapture) status.text = "Autorisation de capture refusée."
     }
 }
