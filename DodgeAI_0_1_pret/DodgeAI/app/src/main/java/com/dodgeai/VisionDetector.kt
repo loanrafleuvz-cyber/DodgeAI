@@ -61,7 +61,11 @@ class VisionDetector(context: Context) : AutoCloseable {
         val channelCount = if (channelsFirst) candidates else dims
         val candidateCount = if (channelsFirst) dims else candidates
         if (channelCount < 4 + CLASS_COUNT || candidateCount <= 0) return emptyList()
-        val output = Array(1) { Array(channelCount) { FloatArray(candidateCount) } }
+        val output = if (channelsFirst) {
+            Array(1) { Array(channelCount) { FloatArray(candidateCount) } }
+        } else {
+            Array(1) { Array(candidateCount) { FloatArray(channelCount) } }
+        }
         engine.run(input, output)
 
         val raw = ArrayList<Detection>()
