@@ -78,6 +78,8 @@ class VisionDetector(context: Context) : AutoCloseable {
         val scale = min(INPUT_SIZE.toFloat() / source.width, INPUT_SIZE.toFloat() / source.height)
         val resizedW = (source.width * scale).toInt().coerceAtLeast(1)
         val resizedH = (source.height * scale).toInt().coerceAtLeast(1)
+        val scaleX = resizedW.toFloat() / source.width
+        val scaleY = resizedH.toFloat() / source.height
         val padX = (INPUT_SIZE - resizedW) / 2f
         val padY = (INPUT_SIZE - resizedH) / 2f
         val modelBitmap = Bitmap.createBitmap(INPUT_SIZE, INPUT_SIZE, Bitmap.Config.ARGB_8888)
@@ -142,8 +144,8 @@ class VisionDetector(context: Context) : AutoCloseable {
                 modelW <= 1f || modelH <= 1f) continue
 
             // Undo letterbox padding and scaling, then normalize to source screen.
-            val left = ((modelCx - modelW / 2f - padX) / scale).coerceIn(0f, source.width.toFloat())
-            val top = ((modelCy - modelH / 2f - padY) / scale).coerceIn(0f, source.height.toFloat())
+            val left = ((modelCx - modelW / 2f - padX) / scaleX).coerceIn(0f, source.width.toFloat())
+            val top = ((modelCy - modelH / 2f - padY) / scaleY).coerceIn(0f, source.height.toFloat())
             val right = ((modelCx + modelW / 2f - padX) / scale).coerceIn(0f, source.width.toFloat())
             val bottom = ((modelCy + modelH / 2f - padY) / scale).coerceIn(0f, source.height.toFloat())
             val boxW = right - left
