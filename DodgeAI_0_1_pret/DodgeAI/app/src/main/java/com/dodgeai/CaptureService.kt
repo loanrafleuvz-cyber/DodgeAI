@@ -36,6 +36,8 @@ class CaptureService : Service() {
         const val EXTRA_PLAYERS = "players"
         const val EXTRA_DETECTIONS = "detections"
         const val EXTRA_VISION_READY = "visionReady"
+        const val EXTRA_CAPTURE_WIDTH = "captureWidth"
+        const val EXTRA_CAPTURE_HEIGHT = "captureHeight"
     }
 
     private var projection: MediaProjection? = null
@@ -134,10 +136,10 @@ class CaptureService : Service() {
             bitmap.recycle()
         }
         detections = lastDetections
-        if (result.isNotEmpty() && now - lastBroadcastNs >= 100_000_000L) {
+        if (now - lastBroadcastNs >= 100_000_000L) {
             lastBroadcastNs = now
-            val count = result[0].toInt().coerceIn(0, 70)
-            val packed = result.copyOfRange(1, minOf(result.size, 1 + count * 6))
+            val count = if (result.isNotEmpty()) result[0].toInt().coerceIn(0, 70) else 0
+            val packed = if (result.size > 1) result.copyOfRange(1, minOf(result.size, 1 + count * 6)) else FloatArray(0)
             sendBroadcast(Intent(ACTION_ANALYSIS).setPackage(packageName).apply {
                 putExtra(EXTRA_PROJECTILES, count)
                 putExtra(EXTRA_THREAT, 0f)
@@ -146,6 +148,8 @@ class CaptureService : Service() {
                 putExtra(EXTRA_PLAYERS, packed)
                 putExtra(EXTRA_DETECTIONS, detections)
                 putExtra(EXTRA_VISION_READY, detector?.isReady == true)
+                putExtra(EXTRA_CAPTURE_WIDTH, image.width)
+                putExtra(EXTRA_CAPTURE_HEIGHT, image.height)
             })
         }
     }
