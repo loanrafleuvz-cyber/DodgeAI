@@ -36,6 +36,8 @@ class CaptureService : Service() {
         const val EXTRA_DODGE_X = "dodgeX"
         const val EXTRA_DODGE_Y = "dodgeY"
         const val EXTRA_PLAYER_FOUND = "playerFound"
+        const val EXTRA_PLAYER_X = "playerX"
+        const val EXTRA_PLAYER_Y = "playerY"
     }
 
     private var projection: MediaProjection? = null
@@ -201,6 +203,8 @@ class CaptureService : Service() {
                 putExtra(EXTRA_THREAT, result[2])
                 putExtra(EXTRA_PROJECTILES, result[3].toInt())
                 putExtra(EXTRA_PLAYER_FOUND, playerFound)
+                putExtra(EXTRA_PLAYER_X, if (playerFound) playerX else -1f)
+                putExtra(EXTRA_PLAYER_Y, if (playerFound) playerY else -1f)
             })
         }
     }
