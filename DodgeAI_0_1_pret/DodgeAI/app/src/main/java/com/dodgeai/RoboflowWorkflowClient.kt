@@ -117,7 +117,13 @@ object RoboflowWorkflowClient {
 
     private fun labelId(p: JSONObject): Int {
         val rawLabel = sequenceOf("class", "label", "class_name", "name", "category")
-            .mapNotNull { key -> p.opt(key) as? String }
+            .mapNotNull { key ->
+                when (val value = p.opt(key)) {
+                    is String -> value
+                    is JSONObject -> value.optString("name").takeIf { it.isNotBlank() }
+                    else -> null
+                }
+            }
             .firstOrNull { it.isNotBlank() }
             .orEmpty()
         val label = normalizeLabel(rawLabel)
@@ -127,9 +133,12 @@ object RoboflowWorkflowClient {
             label in setOf("ally", "teammate", "team_mate", "friendly", "allie") -> 2
             label in setOf("enemy_projectile", "projectile_enemy", "enemy_bullet", "projectile_ennemi") -> 3
             label in setOf("ally_projectile", "friendly_projectile", "ally_bullet", "projectile_allie") -> 4
-            label.startsWith("brawler") || label.startsWith("brawleur") -> 5
-            label == "projectile" || label == "projectiles" || label == "tir" || label == "missile" -> 6
-            else -> -1
+            label.contains("brawler") || label.contains("brawleur") -> 5
+            label.contains("projectile") || label.contains("missile") || label == "tir" -> 6
+            // Keep detections from unfamiliar Roboflow class names visible in neutral grey.
+            // Team/role must never be guessed from an unknown label.
+            label.isNotBlank() -> 7
+            else -> 7
         }
     }
 
@@ -175,7 +184,7 @@ object RoboflowWorkflowClient {
         if (!x.isFinite() || !y.isFinite() || !w.isFinite() || !h.isFinite() || w <= 0f || h <= 0f) return
 
         val confidence = number(p, "confidence", "score", "probability").let {
-            if (it.isFinite()) it else 0f
+            if (it.isFinite()) it.coerceIn(0f, 1f) else 0f
         }
         out.add(x); out.add(y); out.add(w); out.add(h); out.add(id.toFloat()); out.add(confidence)
     }
