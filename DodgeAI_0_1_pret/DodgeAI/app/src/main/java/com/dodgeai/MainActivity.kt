@@ -10,9 +10,12 @@ import android.os.Build
 import android.os.Bundle
 import android.net.Uri
 import android.provider.Settings
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
@@ -24,8 +27,8 @@ class MainActivity : AppCompatActivity() {
     private val analysisReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != CaptureService.ACTION_ANALYSIS) return
-            val count = intent.getFloatArrayExtra(CaptureService.EXTRA_PLAYERS)?.size?.div(6) ?: 0
-            metrics.text = "Zones en mouvement suivies : $count\nAnalyse visuelle image par image"
+            val count = intent.getFloatArrayExtra(CaptureService.EXTRA_DETECTIONS)?.size?.div(6) ?: 0
+            metrics.text = "Détections classées : $count\nAnalyse d'écran en cours"
         }
     }
 
@@ -33,10 +36,14 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(36, 48, 36, 36) }
         status = TextView(this).apply {
-            text = "DodgeAI — analyse de mouvement\n\nAutorise la capture d'écran puis lance Brawl Stars. DodgeAI repère les zones qui bougent et suit leur déplacement. Les boîtes sont des estimations visuelles, pas les hitbox internes du jeu."
+            text = "DodgeAI — détection expérimentale Roboflow\n\nConfigure ta clé Roboflow, autorise la capture d'écran puis lance Brawl Stars. Les boîtes sont des estimations visuelles, pas les hitbox internes du jeu."
             textSize = 17f
         }
         metrics = TextView(this).apply { text = "Aucune analyse en cours."; textSize = 16f; setPadding(0, 28, 0, 28) }
+        val configure = Button(this).apply {
+            text = "Configurer la clé API Roboflow"
+            setOnClickListener { showApiKeyDialog() }
+        }
         val start = Button(this).apply {
             text = "Démarrer l'analyse d'écran"
             setOnClickListener {
@@ -58,8 +65,26 @@ class MainActivity : AppCompatActivity() {
                 metrics.text = "Aucune analyse en cours."
             }
         }
-        layout.addView(status); layout.addView(metrics); layout.addView(start); layout.addView(stop)
+        layout.addView(status); layout.addView(metrics); layout.addView(configure); layout.addView(start); layout.addView(stop)
         setContentView(layout)
+    }
+
+    private fun showApiKeyDialog() {
+        val field = EditText(this).apply {
+            hint = "Clé privée Roboflow"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(getSharedPreferences("dodgeai_private", MODE_PRIVATE).getString("roboflow_key", ""))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Clé API Roboflow")
+            .setMessage("La clé est enregistrée dans les préférences privées de l'application. Ne la partage pas et ne l'ajoute pas à GitHub.")
+            .setView(field)
+            .setPositiveButton("Enregistrer") { _, _ ->
+                getSharedPreferences("dodgeai_private", MODE_PRIVATE).edit().putString("roboflow_key", field.text.toString().trim()).apply()
+                status.text = if (field.text.toString().isBlank()) "Clé Roboflow supprimée." else "Clé Roboflow enregistrée sur cet appareil."
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
     }
 
     override fun onStart() {
@@ -85,7 +110,7 @@ class MainActivity : AppCompatActivity() {
             }
             startForegroundService(service)
             startForegroundService(Intent(this, FloatingOverlayService::class.java))
-            status.text = "Capture active. Analyse des zones en mouvement, sans reconnaissance des couleurs ni des pseudos."
+            status.text = "Capture active. Le workflow Roboflow est appelé si une clé API est configurée."
         } else if (requestCode == requestCapture) status.text = "Autorisation de capture refusée."
     }
 }
