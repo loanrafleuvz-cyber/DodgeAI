@@ -53,6 +53,7 @@ class FloatingOverlayService : Service() {
     @Volatile private var tracks = FloatArray(0)
     @Volatile private var detections = FloatArray(0)
     @Volatile private var visionReady = false
+    @Volatile private var cloudStatus = "En attente de la première réponse Roboflow…"
     @Volatile private var captureWidth = 0
     @Volatile private var captureHeight = 0
 
@@ -62,12 +63,13 @@ class FloatingOverlayService : Service() {
             tracks = intent.getFloatArrayExtra(CaptureService.EXTRA_PLAYERS) ?: FloatArray(0)
             detections = intent.getFloatArrayExtra(CaptureService.EXTRA_DETECTIONS) ?: FloatArray(0)
             visionReady = intent.getBooleanExtra(CaptureService.EXTRA_VISION_READY, false)
+            cloudStatus = intent.getStringExtra(CaptureService.EXTRA_CLOUD_STATUS) ?: "Statut Roboflow inconnu"
             captureWidth = intent.getIntExtra(CaptureService.EXTRA_CAPTURE_WIDTH, 0)
             captureHeight = intent.getIntExtra(CaptureService.EXTRA_CAPTURE_HEIGHT, 0)
             val count = if (visionReady) detections.size / 6 else tracks.size / TRACK_SIZE
             statusView?.text = if (visionReady) "$count objet(s) détecté(s) • écran ${captureWidth}×${captureHeight}" else "IA inactive • aucune hitbox fiable affichée"
             warningView?.apply {
-                text = if (visionReady) "Roboflow : Brawlers et projectiles génériques visibles. Équipe non déterminée = cadre neutre." else "Aucune réponse Roboflow/TFLite disponible. Vérifie la clé API et la connexion."
+                text = if (visionReady) "Roboflow : Brawlers et projectiles génériques visibles. Équipe non déterminée = cadre neutre.\n$cloudStatus" else "$cloudStatus\nLe suivi IA est indisponible ; vérifie le détail ci-dessus."
                 setTextColor(if (visionReady) Color.rgb(120, 220, 150) else Color.rgb(255, 205, 115))
             }
             hitboxView?.invalidate()
