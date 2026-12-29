@@ -280,16 +280,19 @@ class FloatingOverlayService : Service() {
             if (!hitboxesEnabled || width <= 0 || height <= 0) return
             if (visionReady) {
                 val values = detections
+                // MediaProjection coordinates start at the physical display origin.
+                // Convert them to this overlay View's actual on-screen origin instead
+                // of assuming the View itself starts at (0,0) and fills the display.
+                val viewOrigin = IntArray(2)
+                getLocationOnScreen(viewOrigin)
                 var i = 0
                 while (i + 5 < values.size) {
                     val sourceW = captureWidth.takeIf { it > 0 }?.toFloat() ?: width.toFloat()
                     val sourceH = captureHeight.takeIf { it > 0 }?.toFloat() ?: height.toFloat()
-                    val sx = width.toFloat() / sourceW
-                    val sy = height.toFloat() / sourceH
-                    val cx = values[i] * sourceW * sx
-                    val cy = values[i + 1] * sourceH * sy
-                    val halfW = (values[i + 2] * sourceW * sx * 0.5f).coerceAtLeast(5f)
-                    val halfH = (values[i + 3] * sourceH * sy * 0.5f).coerceAtLeast(5f)
+                    val cx = values[i] * sourceW - viewOrigin[0]
+                    val cy = values[i + 1] * sourceH - viewOrigin[1]
+                    val halfW = (values[i + 2] * sourceW * 0.5f).coerceAtLeast(5f)
+                    val halfH = (values[i + 3] * sourceH * 0.5f).coerceAtLeast(5f)
                     val classId = values[i + 4].toInt()
                     val confidence = values[i + 5]
                     boxPaint.color = when (classId) {
