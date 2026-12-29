@@ -65,9 +65,9 @@ class FloatingOverlayService : Service() {
             captureWidth = intent.getIntExtra(CaptureService.EXTRA_CAPTURE_WIDTH, 0)
             captureHeight = intent.getIntExtra(CaptureService.EXTRA_CAPTURE_HEIGHT, 0)
             val count = if (visionReady) detections.size / 6 else tracks.size / TRACK_SIZE
-            statusView?.text = if (visionReady) "$count détection(s) IA • écran ${captureWidth}×${captureHeight}" else "IA inactive • aucune hitbox fiable affichée"
+            statusView?.text = if (visionReady) "$count objet(s) détecté(s) • écran ${captureWidth}×${captureHeight}" else "IA inactive • aucune hitbox fiable affichée"
             warningView?.apply {
-                text = if (visionReady) "Modèle IA chargé. Les boîtes sont des estimations visuelles à vérifier en jeu." else "Modèle absent ou incompatible. Ajoute le modèle DodgeAI entraîné dans assets/dodgeai_yolo.tflite."
+                text = if (visionReady) "Roboflow : Brawlers et projectiles génériques visibles. Équipe non déterminée = cadre neutre." else "Aucune réponse Roboflow/TFLite disponible. Vérifie la clé API et la connexion."
                 setTextColor(if (visionReady) Color.rgb(120, 220, 150) else Color.rgb(255, 205, 115))
             }
             hitboxView?.invalidate()
@@ -179,10 +179,12 @@ class FloatingOverlayService : Service() {
             setPadding(0, 5, 0, 2)
         }
         val legend = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        addLegendRow(legend, Color.rgb(50, 220, 110), "Joueur")
-        addLegendRow(legend, Color.rgb(255, 75, 75), "Ennemis")
-        addLegendRow(legend, Color.rgb(65, 155, 255), "Alliés et tirs alliés")
-        addLegendRow(legend, Color.rgb(255, 210, 45), "Projectiles ennemis")
+        addLegendRow(legend, Color.rgb(50, 220, 110), "Joueur identifié")
+        addLegendRow(legend, Color.rgb(255, 75, 75), "Ennemis identifiés")
+        addLegendRow(legend, Color.rgb(65, 155, 255), "Alliés identifiés")
+        addLegendRow(legend, Color.rgb(255, 210, 45), "Projectiles ennemis identifiés")
+        addLegendRow(legend, Color.rgb(190, 200, 215), "Brawler (équipe inconnue)")
+        addLegendRow(legend, Color.rgb(190, 200, 215), "Projectile (propriétaire inconnu)")
 
         warningView = TextView(this).apply {
             text = "Chargement du modèle IA…"
@@ -294,6 +296,7 @@ class FloatingOverlayService : Service() {
                         1 -> Color.rgb(255, 75, 75)
                         2, 4 -> Color.rgb(65, 155, 255)
                         3 -> Color.rgb(255, 210, 45)
+                        5, 6 -> Color.rgb(190, 200, 215)
                         else -> Color.LTGRAY
                     }
                     textPaint.color = boxPaint.color
@@ -305,6 +308,8 @@ class FloatingOverlayService : Service() {
                         2 -> "ALLIÉ"
                         3 -> "PROJECTILE"
                         4 -> "TIR ALLIÉ"
+                        5 -> "BRAWLER"
+                        6 -> "PROJECTILE"
                         else -> "OBJET"
                     }
                     canvas.drawText("$label ${(confidence * 100).toInt()}%", box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
