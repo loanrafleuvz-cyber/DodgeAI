@@ -38,6 +38,7 @@ class CaptureService : Service() {
         const val EXTRA_VISION_READY = "visionReady"
         const val EXTRA_CAPTURE_WIDTH = "captureWidth"
         const val EXTRA_CAPTURE_HEIGHT = "captureHeight"
+        const val EXTRA_CLOUD_STATUS = "cloudStatus"
     }
 
     private var projection: MediaProjection? = null
@@ -54,6 +55,7 @@ class CaptureService : Service() {
     private val cloudInFlight = AtomicBoolean(false)
     @Volatile private var cloudReady = false
     @Volatile private var cloudDetections = FloatArray(0)
+    @Volatile private var cloudStatus = "Initialisation du workflow Roboflow…"
     private var lastCloudNs = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -160,6 +162,7 @@ class CaptureService : Service() {
                 putExtra(EXTRA_VISION_READY, cloudActive || detector?.isReady == true)
                 putExtra(EXTRA_CAPTURE_WIDTH, image.width)
                 putExtra(EXTRA_CAPTURE_HEIGHT, image.height)
+                putExtra(EXTRA_CLOUD_STATUS, cloudStatus)
             })
         }
     }
@@ -167,7 +170,12 @@ class CaptureService : Service() {
 
     private fun scheduleRoboflow(bytes: ByteArray, width: Int, height: Int, rowStride: Int, pixelStride: Int) {
         val key = getSharedPreferences("dodgeai_private", MODE_PRIVATE).getString("roboflow_key", "").orEmpty()
-        if (key.isBlank() || !cloudInFlight.compareAndSet(false, true)) return
+        if (key.isBlank()) {
+            cloudReady = false
+            cloudStatus = "Clé API Roboflow manquante : ouvre Configurer la clé API."
+            return
+        }
+        if (!cloudInFlight.compareAndSet(false, true)) return
         try {
             val pixels = IntArray(width * height)
             for (y in 0 until height) {
@@ -200,14 +208,18 @@ class CaptureService : Service() {
                     }
                     cloudDetections = normalized
                     cloudReady = true
-                } catch (_: Exception) {
+                    cloudStatus = if (normalized.isEmpty()) "Roboflow répond, mais aucune détection n’a été extraite. Vérifier le format de sortie du workflow." else "Roboflow connecté : ${normalized.size / 6} objet(s) détecté(s)."
+                } catch (e: Exception) {
                     cloudReady = false
+                    val detail = (e.message ?: e.javaClass.simpleName).replace(Regex("(?i)(bearer\\s+)[^\\s]+"), "$1[masqué]").take(150)
+                    cloudStatus = "Erreur Roboflow : $detail"
                 } finally {
                     bitmap.recycle()
                     cloudInFlight.set(false)
                 }
             }.start()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            cloudStatus = "Erreur préparation image : ${(e.message ?: e.javaClass.simpleName).take(120)}"
             cloudInFlight.set(false)
         }
     }
