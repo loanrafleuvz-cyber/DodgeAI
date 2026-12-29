@@ -144,7 +144,10 @@ class FloatingOverlayService : Service() {
         // Both overlay windows are hidden briefly before each Roboflow capture.
         wm.addView(hitboxView, layerParams)
         buildMenu()
-        val filter = IntentFilter(CaptureService.ACTION_ANALYSIS)
+        val filter = IntentFilter(CaptureService.ACTION_ANALYSIS).apply {
+            addAction(CaptureService.ACTION_HIDE_OVERLAY_FOR_CAPTURE)
+            addAction(CaptureService.ACTION_SHOW_OVERLAY_AFTER_CAPTURE)
+        }
         ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         initialized = true
     }
