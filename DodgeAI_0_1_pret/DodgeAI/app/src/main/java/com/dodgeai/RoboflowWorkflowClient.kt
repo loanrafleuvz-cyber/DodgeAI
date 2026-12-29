@@ -141,7 +141,7 @@ object RoboflowWorkflowClient {
         return when (value) {
             is JSONObject -> {
                 val detectionFields = arrayOf(
-                    "class", "label", "class_name", "name", "category",
+                    "class", "label", "class_name", "category",
                     "x", "center_x", "cx", "bbox", "bounding_box", "box",
                     "x_min", "xmin", "left", "x1"
                 )
