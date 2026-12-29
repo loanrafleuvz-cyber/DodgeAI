@@ -55,6 +55,7 @@ class CaptureService : Service() {
     private val cloudInFlight = AtomicBoolean(false)
     @Volatile private var cloudReady = false
     @Volatile private var cloudDetections = FloatArray(0)
+    @Volatile private var lastCloudSuccessNs = 0L
     @Volatile private var cloudStatus = "Initialisation du workflow Roboflow…"
     private var lastCloudNs = 0L
 
@@ -146,6 +147,13 @@ class CaptureService : Service() {
             }.toFloatArray()
             bitmap.recycle()
         }
+        // Never keep drawing an old cloud result over a moving game scene.
+        // Expire cloud boxes after 1.8 s; the API is asynchronous and may lag.
+        if (cloudReady && now - lastCloudSuccessNs > 1_800_000_000L) {
+            cloudReady = false
+            cloudDetections = FloatArray(0)
+            cloudStatus = "Détection expirée : attente d'une nouvelle réponse Roboflow."
+        }
         val cloudActive = cloudReady
         detections = if (cloudActive) cloudDetections else lastDetections
         if (now - lastBroadcastNs >= 100_000_000L) {
@@ -218,9 +226,26 @@ class CaptureService : Service() {
                         normalized[i + 5] = raw[i + 5]
                         i += 6
                     }
-                    cloudDetections = normalized
+                    // Validate every normalized rectangle before publishing it.
+                    val valid = ArrayList<Float>(normalized.size)
+                    var j = 0
+                    while (j + 5 < normalized.size) {
+                        val x = normalized[j]
+                        val y = normalized[j + 1]
+                        val w = normalized[j + 2]
+                        val h = normalized[j + 3]
+                        if (x.isFinite() && y.isFinite() && w.isFinite() && h.isFinite() &&
+                            x in 0f..1f && y in 0f..1f && w in 0.001f..1f && h in 0.001f..1f &&
+                            x - w / 2f >= -0.02f && y - h / 2f >= -0.02f &&
+                            x + w / 2f <= 1.02f && y + h / 2f <= 1.02f) {
+                            for (k in 0..5) valid.add(normalized[j + k])
+                        }
+                        j += 6
+                    }
+                    cloudDetections = valid.toFloatArray()
+                    lastCloudSuccessNs = System.nanoTime()
                     cloudReady = true
-                    cloudStatus = if (normalized.isEmpty()) "Roboflow connecté : aucune cible dans cette image." else "Roboflow connecté : ${normalized.size / 6} objet(s) détecté(s)."
+                    cloudStatus = if (valid.isEmpty()) "Roboflow connecté : aucune cible dans cette image." else "Roboflow connecté : ${valid.size / 6} objet(s) détecté(s)."
                 } catch (e: Exception) {
                     cloudReady = false
                     cloudDetections = FloatArray(0)
@@ -279,6 +304,7 @@ class CaptureService : Service() {
         lastDetections = FloatArray(0)
         cloudDetections = FloatArray(0)
         cloudReady = false
+        lastCloudSuccessNs = 0L
         workerThread?.quitSafely()
         workerThread = null
         worker = null
