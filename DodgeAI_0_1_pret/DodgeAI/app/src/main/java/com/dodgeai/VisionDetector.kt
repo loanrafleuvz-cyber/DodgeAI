@@ -146,8 +146,8 @@ class VisionDetector(context: Context) : AutoCloseable {
             // Undo letterbox padding and scaling, then normalize to source screen.
             val left = ((modelCx - modelW / 2f - padX) / scaleX).coerceIn(0f, source.width.toFloat())
             val top = ((modelCy - modelH / 2f - padY) / scaleY).coerceIn(0f, source.height.toFloat())
-            val right = ((modelCx + modelW / 2f - padX) / scale).coerceIn(0f, source.width.toFloat())
-            val bottom = ((modelCy + modelH / 2f - padY) / scale).coerceIn(0f, source.height.toFloat())
+            val right = ((modelCx + modelW / 2f - padX) / scaleX).coerceIn(0f, source.width.toFloat())
+            val bottom = ((modelCy + modelH / 2f - padY) / scaleY).coerceIn(0f, source.height.toFloat())
             val boxW = right - left
             val boxH = bottom - top
             if (boxW < 2f || boxH < 2f) continue
