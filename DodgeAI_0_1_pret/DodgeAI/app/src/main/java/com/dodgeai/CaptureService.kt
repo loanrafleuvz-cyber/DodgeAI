@@ -51,6 +51,10 @@ class CaptureService : Service() {
     private var lastVisionNs = 0L
     private var lastDetections = FloatArray(0)
     private var visionDetector: VisionDetector? = null
+    private val cloudInFlight = AtomicBoolean(false)
+    @Volatile private var cloudReady = false
+    @Volatile private var cloudDetections = FloatArray(0)
+    private var lastCloudNs = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running.get()) return START_NOT_STICKY
@@ -108,6 +112,10 @@ class CaptureService : Service() {
         val dt = if (lastNs == 0L) 1f / 30f
             else ((now - lastNs) / 1e9).toFloat().coerceIn(0.005f, 0.12f)
         lastNs = now
+        if (now - lastCloudNs >= 900_000_000L) {
+            lastCloudNs = now
+            scheduleRoboflow(bytes, image.width, image.height, plane.rowStride, plane.pixelStride)
+        }
         val result = NativeEngine.processRgba(
             bytes, image.width, image.height, plane.rowStride,
             -1f, -1f, 0f, 0f, dt
@@ -136,7 +144,8 @@ class CaptureService : Service() {
             }.toFloatArray()
             bitmap.recycle()
         }
-        detections = lastDetections
+        val cloudActive = cloudReady
+        detections = if (cloudActive) cloudDetections else lastDetections
         if (now - lastBroadcastNs >= 100_000_000L) {
             lastBroadcastNs = now
             val count = if (result.isNotEmpty()) result[0].toInt().coerceIn(0, 70) else 0
@@ -145,13 +154,61 @@ class CaptureService : Service() {
                 putExtra(EXTRA_PROJECTILES, count)
                 putExtra(EXTRA_THREAT, 0f)
                 putExtra(EXTRA_PLAYER_FOUND, false)
-                putExtra(EXTRA_OCR_TEXT, if (detector?.isReady == true) "Détection IA active" else "Modèle IA absent — suivi mouvement")
+                putExtra(EXTRA_OCR_TEXT, if (cloudActive) "Workflow Roboflow actif" else if (detector?.isReady == true) "Modèle TFLite actif" else "Roboflow/TFLite indisponible — suivi mouvement")
                 putExtra(EXTRA_PLAYERS, packed)
                 putExtra(EXTRA_DETECTIONS, detections)
-                putExtra(EXTRA_VISION_READY, detector?.isReady == true)
+                putExtra(EXTRA_VISION_READY, cloudActive || detector?.isReady == true)
                 putExtra(EXTRA_CAPTURE_WIDTH, image.width)
                 putExtra(EXTRA_CAPTURE_HEIGHT, image.height)
             })
+        }
+    }
+
+
+    private fun scheduleRoboflow(bytes: ByteArray, width: Int, height: Int, rowStride: Int, pixelStride: Int) {
+        val key = getSharedPreferences("dodgeai_private", MODE_PRIVATE).getString("roboflow_key", "").orEmpty()
+        if (key.isBlank() || !cloudInFlight.compareAndSet(false, true)) return
+        try {
+            val pixels = IntArray(width * height)
+            for (y in 0 until height) {
+                val row = y * rowStride
+                for (x in 0 until width) {
+                    val k = row + x * pixelStride
+                    val r = bytes[k].toInt() and 255
+                    val g = bytes[k + 1].toInt() and 255
+                    val b = bytes[k + 2].toInt() and 255
+                    val a = bytes[k + 3].toInt() and 255
+                    pixels[y * width + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                }
+            }
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+            Thread {
+                try {
+                    val raw = RoboflowWorkflowClient.detect(bitmap, key)
+                    val normalized = FloatArray(raw.size)
+                    var i = 0
+                    while (i + 5 < raw.size) {
+                        val isNormalized = raw[i] <= 1f && raw[i + 1] <= 1f && raw[i + 2] <= 1f && raw[i + 3] <= 1f
+                        normalized[i] = if (isNormalized) raw[i] else raw[i] / width
+                        normalized[i + 1] = if (isNormalized) raw[i + 1] else raw[i + 1] / height
+                        normalized[i + 2] = if (isNormalized) raw[i + 2] else raw[i + 2] / width
+                        normalized[i + 3] = if (isNormalized) raw[i + 3] else raw[i + 3] / height
+                        normalized[i + 4] = raw[i + 4]
+                        normalized[i + 5] = raw[i + 5]
+                        i += 6
+                    }
+                    cloudDetections = normalized
+                    cloudReady = true
+                } catch (_: Exception) {
+                    cloudReady = false
+                } finally {
+                    bitmap.recycle()
+                    cloudInFlight.set(false)
+                }
+            }.start()
+        } catch (_: Exception) {
+            cloudInFlight.set(false)
         }
     }
 
@@ -194,6 +251,8 @@ class CaptureService : Service() {
         visionDetector?.close()
         visionDetector = null
         lastDetections = FloatArray(0)
+        cloudDetections = FloatArray(0)
+        cloudReady = false
         workerThread?.quitSafely()
         workerThread = null
         worker = null
