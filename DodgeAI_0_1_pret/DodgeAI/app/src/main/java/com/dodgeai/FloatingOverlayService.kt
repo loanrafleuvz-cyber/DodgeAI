@@ -61,10 +61,12 @@ class FloatingOverlayService : Service() {
             when (intent?.action) {
                 CaptureService.ACTION_HIDE_OVERLAY_FOR_CAPTURE -> {
                     hitboxView?.visibility = View.INVISIBLE
+                    menuView?.visibility = View.INVISIBLE
                     return
                 }
                 CaptureService.ACTION_SHOW_OVERLAY_AFTER_CAPTURE -> {
                     hitboxView?.visibility = View.VISIBLE
+                    menuView?.visibility = View.VISIBLE
                     hitboxView?.invalidate()
                     return
                 }
@@ -238,7 +240,7 @@ class FloatingOverlayService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -270,6 +272,8 @@ class FloatingOverlayService : Service() {
                 return false
             }
         })
+        // The menu is hidden briefly with the hitboxes when a clean frame is captured.
+        // Avoid FLAG_SECURE here too, which would leave a black patch in MediaProjection.
         wm.addView(panel, menuParams)
     }
 
