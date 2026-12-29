@@ -162,7 +162,7 @@ class FloatingOverlayService : Service() {
             setBackgroundColor(Color.argb(242, 18, 24, 36))
         }
         val title = TextView(this).apply {
-            text = "DODGEAI  •  V0.9"
+            text = "DODGEAI  •  VERSION DE TEST"
             setTextColor(Color.WHITE)
             textSize = 15f
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -180,12 +180,9 @@ class FloatingOverlayService : Service() {
             setPadding(0, 5, 0, 2)
         }
         val legend = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        addLegendRow(legend, Color.rgb(50, 220, 110), "Joueur identifié")
-        addLegendRow(legend, Color.rgb(255, 75, 75), "Ennemis identifiés")
-        addLegendRow(legend, Color.rgb(65, 155, 255), "Alliés identifiés")
-        addLegendRow(legend, Color.rgb(255, 210, 45), "Projectiles ennemis identifiés")
-        addLegendRow(legend, Color.rgb(190, 200, 215), "Brawler (équipe inconnue)")
-        addLegendRow(legend, Color.rgb(190, 200, 215), "Projectile (propriétaire inconnu)")
+        addLegendRow(legend, Color.rgb(190, 200, 215), "Brawler détecté — équipe inconnue")
+        addLegendRow(legend, Color.rgb(190, 200, 215), "Projectile détecté — propriétaire inconnu")
+        addLegendRow(legend, Color.LTGRAY, "Autre objet — classe inconnue")
 
         warningView = TextView(this).apply {
             text = "Chargement du modèle IA…"
