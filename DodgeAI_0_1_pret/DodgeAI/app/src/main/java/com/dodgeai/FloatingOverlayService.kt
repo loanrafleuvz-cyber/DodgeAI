@@ -67,9 +67,9 @@ class FloatingOverlayService : Service() {
             captureWidth = intent.getIntExtra(CaptureService.EXTRA_CAPTURE_WIDTH, 0)
             captureHeight = intent.getIntExtra(CaptureService.EXTRA_CAPTURE_HEIGHT, 0)
             val count = if (visionReady) detections.size / 6 else tracks.size / TRACK_SIZE
-            statusView?.text = if (visionReady) "$count objet(s) détecté(s) • écran ${captureWidth}×${captureHeight}" else "IA inactive • aucune hitbox fiable affichée"
+            statusView?.text = if (visionReady) "$count objet(s) détecté(s) • écran ${captureWidth}×${captureHeight}" else "$count zone(s) de mouvement • classification indisponible"
             warningView?.apply {
-                text = if (visionReady) "Roboflow : Brawlers et projectiles génériques visibles. Équipe non déterminée = cadre neutre.\n$cloudStatus" else "$cloudStatus\nLe suivi IA est indisponible ; vérifie le détail ci-dessus."
+                text = if (visionReady) "Roboflow : Brawlers et projectiles génériques visibles. Équipe non déterminée = cadre neutre.\n$cloudStatus" else "Cadres gris = mouvement seulement, pas une identification de Brawler.\n$cloudStatus"
                 setTextColor(if (visionReady) Color.rgb(120, 220, 150) else Color.rgb(255, 205, 115))
             }
             hitboxView?.invalidate()
@@ -316,6 +316,22 @@ class FloatingOverlayService : Service() {
                     }
                     canvas.drawText("$label ${(confidence * 100).toInt()}%", box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
                     i += 6
+                }
+            } else {
+                // Honest fallback: show motion regions as neutral grey, never as identified characters.
+                val values = tracks
+                boxPaint.color = Color.rgb(170, 180, 195)
+                textPaint.color = Color.rgb(205, 215, 225)
+                var i = 0
+                while (i + 5 < values.size) {
+                    val left = values[i] * width
+                    val top = values[i + 1] * height
+                    val boxW = (values[i + 2] * width).coerceAtLeast(5f)
+                    val boxH = (values[i + 3] * height).coerceAtLeast(5f)
+                    val box = RectF(left - boxW / 2f, top - boxH / 2f, left + boxW / 2f, top + boxH / 2f)
+                    canvas.drawRoundRect(box, 7f, 7f, boxPaint)
+                    canvas.drawText("MOUVEMENT", box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
+                    i += TRACK_SIZE
                 }
             }
         }
