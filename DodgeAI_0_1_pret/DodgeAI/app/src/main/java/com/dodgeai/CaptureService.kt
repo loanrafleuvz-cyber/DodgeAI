@@ -174,7 +174,7 @@ class CaptureService : Service() {
             if (cleanCaptureCountdown > 0) {
                 cleanCaptureCountdown--
             } else {
-                // The overlay has been hidden for two frames. Use a clean game
+                // The overlay has been hidden for three frames. Use a clean game
                 // frame so Roboflow never learns from its own drawn rectangles.
                 awaitingCleanCapture = false
                 scheduleRoboflow(bytes, image.width, image.height, plane.rowStride, plane.pixelStride)
@@ -186,7 +186,7 @@ class CaptureService : Service() {
                 .getString("roboflow_key", "").orEmpty().isNotBlank()
             if (keyConfigured) {
                 awaitingCleanCapture = true
-                cleanCaptureCountdown = 2
+                cleanCaptureCountdown = 3
                 sendBroadcast(Intent(ACTION_HIDE_OVERLAY_FOR_CAPTURE).setPackage(packageName))
             } else {
                 cloudReady = false
