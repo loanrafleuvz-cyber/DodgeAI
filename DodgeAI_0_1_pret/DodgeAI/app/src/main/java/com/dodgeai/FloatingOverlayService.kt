@@ -58,7 +58,19 @@ class FloatingOverlayService : Service() {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != CaptureService.ACTION_ANALYSIS) return
+            when (intent?.action) {
+                CaptureService.ACTION_HIDE_OVERLAY_FOR_CAPTURE -> {
+                    hitboxView?.visibility = View.INVISIBLE
+                    return
+                }
+                CaptureService.ACTION_SHOW_OVERLAY_AFTER_CAPTURE -> {
+                    hitboxView?.visibility = View.VISIBLE
+                    hitboxView?.invalidate()
+                    return
+                }
+                CaptureService.ACTION_ANALYSIS -> Unit
+                else -> return
+            }
             tracks = intent.getFloatArrayExtra(CaptureService.EXTRA_PLAYERS) ?: FloatArray(0)
             detections = intent.getFloatArrayExtra(CaptureService.EXTRA_DETECTIONS) ?: FloatArray(0)
             visionReady = intent.getBooleanExtra(CaptureService.EXTRA_VISION_READY, false)
