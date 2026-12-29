@@ -1,5 +1,8 @@
 name: APK
 on: [push, workflow_dispatch]
+concurrency:
+  group: dodgeai-apk-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
