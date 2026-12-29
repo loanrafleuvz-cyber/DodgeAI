@@ -54,7 +54,8 @@ object RoboflowWorkflowClient {
     private fun parse(json: String): FloatArray {
         val root = JSONTokener(json).nextValue()
         val output = ArrayList<Float>()
-        collect(root, output)
+        val seen = HashSet<String>()
+        collect(root, output, seen)
         if (output.isEmpty() && !containsPredictionOutput(root)) {
             throw IllegalStateException(
                 "Réponse reçue sans sortie de prédictions exploitable. Structure: ${describe(root)}. " +
@@ -144,7 +145,7 @@ object RoboflowWorkflowClient {
         }
     }
 
-    private fun appendDetection(p: JSONObject, out: MutableList<Float>) {
+    private fun appendDetection(p: JSONObject, out: MutableList<Float>, seen: MutableSet<String>) {
         val id = labelId(p)
         if (id < 0) return
 
@@ -190,23 +191,27 @@ object RoboflowWorkflowClient {
             if (it.isFinite()) it.coerceIn(0f, 1f) else 0f
         }
         if (confidence < 0.20f) return
+        // Some workflow outputs repeat the same prediction in both "predictions"
+        // and "outputs". Keep each rectangle only once.
+        val signature = listOf(x, y, w, h, id.toFloat()).joinToString("|") { "%.3f".format(java.util.Locale.US, it) }
+        if (!seen.add(signature)) return
         out.add(x); out.add(y); out.add(w); out.add(h); out.add(id.toFloat()); out.add(confidence)
     }
 
-    private fun collect(value: Any?, out: MutableList<Float>) {
+    private fun collect(value: Any?, out: MutableList<Float>, seen: MutableSet<String>) {
         when (value) {
             is JSONObject -> {
                 // Inspect every object, not just objects directly inside a "predictions" key.
                 // Workflows may wrap detections in outputs/results/steps or custom block names.
-                appendDetection(value, out)
+                appendDetection(value, out, seen)
                 val keys = value.keys()
                 while (keys.hasNext()) {
                     val key = keys.next()
                     val child = value.opt(key)
-                    if (child is JSONObject || child is JSONArray) collect(child, out)
+                    if (child is JSONObject || child is JSONArray) collect(child, out, seen)
                 }
             }
-            is JSONArray -> for (i in 0 until value.length()) collect(value.opt(i), out)
+            is JSONArray -> for (i in 0 until value.length()) collect(value.opt(i), out, seen)
         }
     }
 }
