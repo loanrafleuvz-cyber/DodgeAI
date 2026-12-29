@@ -7,6 +7,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 
 /**
@@ -17,8 +18,28 @@ import java.net.URL
 object RoboflowWorkflowClient {
     private const val ENDPOINT = "https://serverless.roboflow.com/infer/workflows/loans-workspace-dviha/brawl-stars-detection-en-combat-1798533206069"
 
+    private class RetryableRoboflowException(message: String) : Exception(message)
+
     fun detect(bitmap: Bitmap, apiKey: String): FloatArray {
         require(apiKey.isNotBlank()) { "Clé API Roboflow absente" }
+        var lastError: Exception? = null
+        repeat(2) { attempt ->
+            try {
+                return detectOnce(bitmap, apiKey)
+            } catch (e: SocketTimeoutException) {
+                lastError = e
+            } catch (e: RetryableRoboflowException) {
+                lastError = e
+            }
+            if (attempt == 0) Thread.sleep(800)
+        }
+        throw IllegalStateException(
+            "Délai Roboflow dépassé après 2 tentatives. Vérifie la connexion et la disponibilité du workflow.",
+            lastError
+        )
+    }
+
+    private fun detectOnce(bitmap: Bitmap, apiKey: String): FloatArray {
         val jpeg = ByteArrayOutputStream().use { out ->
             bitmap.compress(Bitmap.CompressFormat.JPEG, 72, out)
             out.toByteArray()
@@ -32,8 +53,8 @@ object RoboflowWorkflowClient {
         )
         val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 7000
-            readTimeout = 15000
+            connectTimeout = 10000
+            readTimeout = 30000
             doOutput = true
             setRequestProperty("Authorization", "Bearer $apiKey")
             setRequestProperty("Content-Type", "application/json")
@@ -44,6 +65,9 @@ object RoboflowWorkflowClient {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code == 408 || code == 429 || code in 500..599) {
+                throw RetryableRoboflowException("Roboflow HTTP $code: ${response.take(180)}")
+            }
             if (code !in 200..299) throw IllegalStateException("Roboflow HTTP $code: ${response.take(220)}")
             return parse(response)
         } finally {
