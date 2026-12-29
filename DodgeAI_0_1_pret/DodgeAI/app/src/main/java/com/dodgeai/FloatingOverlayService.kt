@@ -121,10 +121,12 @@ class FloatingOverlayService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
+        // Do not set FLAG_SECURE on this full-screen transparent layer: Android
+        // can redact the entire window to black in MediaProjection frames.
+        // The small control panel remains secure separately.
         wm.addView(hitboxView, layerParams)
         buildMenu()
         val filter = IntentFilter(CaptureService.ACTION_ANALYSIS)
