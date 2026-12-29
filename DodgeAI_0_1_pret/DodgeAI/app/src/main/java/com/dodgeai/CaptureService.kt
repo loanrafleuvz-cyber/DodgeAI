@@ -44,6 +44,10 @@ class CaptureService : Service() {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
+    private var captureWidth = 0
+    private var captureHeight = 0
+    private var captureDensityDpi = 0
+    private var displayManager: DisplayManager? = null
     private var workerThread: HandlerThread? = null
     private var worker: Handler? = null
     private val running = AtomicBoolean(false)
@@ -79,29 +83,73 @@ class CaptureService : Service() {
             override fun onStop() { stopSelf() }
         }, worker)
 
+        displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-        val width = metrics.widthPixels
-        val height = metrics.heightPixels
-        reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
-        reader?.setOnImageAvailableListener({ source ->
-            val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
-            try {
-                analyze(image)
-            } catch (_: Exception) {
-                // A bad frame must not terminate the capture service.
-            } finally {
-                image.close()
-            }
-        }, worker)
-
+        captureWidth = metrics.widthPixels
+        captureHeight = metrics.heightPixels
+        captureDensityDpi = metrics.densityDpi
+        reader = createImageReader(captureWidth, captureHeight)
         display = activeProjection.createVirtualDisplay(
-            "DodgeAI-screen", width, height, metrics.densityDpi,
+            "DodgeAI-screen", captureWidth, captureHeight, captureDensityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader?.surface, null, worker
         )
+        displayManager?.registerDisplayListener(displayListener, worker)
         running.set(true)
         return START_NOT_STICKY
+    }
+
+    private fun createImageReader(width: Int, height: Int): ImageReader {
+        return ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3).also { source ->
+            source.setOnImageAvailableListener({ available ->
+                val image = available.acquireLatestImage() ?: return@setOnImageAvailableListener
+                try {
+                    analyze(image)
+                } catch (_: Exception) {
+                    // A bad frame must not terminate the capture service.
+                } finally {
+                    image.close()
+                }
+            }, worker)
+        }
+    }
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId != android.view.Display.DEFAULT_DISPLAY) return
+            worker?.post { refreshCaptureGeometry() }
+        }
+    }
+
+    private fun refreshCaptureGeometry() {
+        if (!running.get()) return
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
+        val newWidth = metrics.widthPixels
+        val newHeight = metrics.heightPixels
+        val newDensity = metrics.densityDpi
+        if (newWidth <= 0 || newHeight <= 0) return
+        if (newWidth == captureWidth && newHeight == captureHeight && newDensity == captureDensityDpi) return
+
+        // Resize MediaProjection when the device rotates; VirtualDisplay otherwise
+        // retains the initial dimensions and produces misaligned overlay coordinates.
+        val replacement = createImageReader(newWidth, newHeight)
+        val previous = reader
+        reader = replacement
+        captureWidth = newWidth
+        captureHeight = newHeight
+        captureDensityDpi = newDensity
+        display?.resize(newWidth, newHeight, newDensity)
+        display?.setSurface(replacement.surface)
+        previous?.setOnImageAvailableListener(null, null)
+        previous?.close()
+        cloudReady = false
+        cloudDetections = FloatArray(0)
+        cloudStatus = "Orientation écran mise à jour : ${newWidth}×${newHeight}."
     }
 
     private fun analyze(image: Image) {
@@ -294,6 +342,8 @@ class CaptureService : Service() {
 
     override fun onDestroy() {
         running.set(false)
+        displayManager?.unregisterDisplayListener(displayListener)
+        displayManager = null
         reader?.setOnImageAvailableListener(null, null)
         display?.release()
         reader?.close()
@@ -308,6 +358,9 @@ class CaptureService : Service() {
         workerThread?.quitSafely()
         workerThread = null
         worker = null
+        captureWidth = 0
+        captureHeight = 0
+        captureDensityDpi = 0
         super.onDestroy()
     }
 
