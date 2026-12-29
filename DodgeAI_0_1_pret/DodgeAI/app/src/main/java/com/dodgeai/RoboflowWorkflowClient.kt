@@ -27,11 +27,17 @@ object RoboflowWorkflowClient {
             try {
                 return detectOnce(bitmap, apiKey)
             } catch (e: SocketTimeoutException) {
-                lastError = e
+                // A read timeout must release the in-flight slot immediately.
+                // Retrying another long request here can freeze cloud detection
+                // for nearly a minute; the next capture cycle will try again.
+                throw IllegalStateException(
+                    "Roboflow n'a pas répondu à temps. Nouvelle capture au prochain cycle.",
+                    e
+                )
             } catch (e: RetryableRoboflowException) {
                 lastError = e
             }
-            if (attempt == 0) Thread.sleep(800)
+            if (attempt == 0) Thread.sleep(500)
         }
         throw IllegalStateException(
             "Délai Roboflow dépassé après 2 tentatives. Vérifie la connexion et la disponibilité du workflow.",
@@ -53,8 +59,8 @@ object RoboflowWorkflowClient {
         )
         val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 10000
-            readTimeout = 30000
+            connectTimeout = 8000
+            readTimeout = 15000
             doOutput = true
             setRequestProperty("Authorization", "Bearer $apiKey")
             setRequestProperty("Content-Type", "application/json")
