@@ -24,7 +24,6 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import kotlin.math.sqrt
 
 /**
  * Overlay v0.6 preview.
@@ -123,7 +122,6 @@ class FloatingOverlayService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_SECURE,
             PixelFormat.TRANSLUCENT
         )
@@ -319,21 +317,7 @@ class FloatingOverlayService : Service() {
                     i += 6
                 }
             } else {
-                // Honest fallback: show motion regions as neutral grey, never as identified characters.
-                val values = tracks
-                boxPaint.color = Color.rgb(170, 180, 195)
-                textPaint.color = Color.rgb(205, 215, 225)
-                var i = 0
-                while (i + 5 < values.size) {
-                    val left = values[i] * width
-                    val top = values[i + 1] * height
-                    val boxW = (values[i + 2] * width).coerceAtLeast(5f)
-                    val boxH = (values[i + 3] * height).coerceAtLeast(5f)
-                    val box = RectF(left - boxW / 2f, top - boxH / 2f, left + boxW / 2f, top + boxH / 2f)
-                    canvas.drawRoundRect(box, 7f, 7f, boxPaint)
-                    canvas.drawText("MOUVEMENT", box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
-                    i += TRACK_SIZE
-                }
+                // Generic motion blobs are not object detections; never draw them as hitboxes.
             }
         }
     }
