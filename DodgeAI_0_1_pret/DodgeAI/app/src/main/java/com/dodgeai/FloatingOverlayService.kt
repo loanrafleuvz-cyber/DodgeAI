@@ -316,7 +316,8 @@ class FloatingOverlayService : Service() {
                         6 -> "PROJECTILE"
                         else -> "OBJET"
                     }
-                    canvas.drawText("$label ${(confidence * 100).toInt()}%", box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
+                    val displayLabel = if (confidence >= 0f) "$label ${(confidence * 100).toInt()}%" else label
+                    canvas.drawText(displayLabel, box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
                     i += 6
                 }
             } else {
