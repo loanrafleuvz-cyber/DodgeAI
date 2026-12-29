@@ -56,13 +56,20 @@ object RoboflowWorkflowClient {
         val output = ArrayList<Float>()
         val seen = HashSet<String>()
         collect(root, output, seen)
-        if (output.isEmpty() && !containsPredictionOutput(root)) {
+        val hasPredictionContainer = containsPredictionOutput(root)
+        val hasPredictionItems = hasNonEmptyPredictionOutput(root)
+        if (output.isEmpty() && (!hasPredictionContainer || hasPredictionItems)) {
             throw IllegalStateException(
-                "Réponse reçue sans sortie de prédictions exploitable. Structure: ${describe(root)}. " +
-                    "Dans Roboflow, expose le bloc Predictions en sortie, pas seulement output_image."
+                if (!hasPredictionContainer) {
+                    "Réponse reçue sans sortie de prédictions exploitable. Structure: ${describe(root)}. " +
+                        "Dans Roboflow, expose le bloc Predictions en sortie, pas seulement output_image."
+                } else {
+                    "Roboflow a renvoyé des prédictions, mais aucune boîte n'a passé le contrôle du format, des coordonnées et du seuil de confiance. " +
+                        "Vérifie les champs x/y/width/height, class et confidence. Structure: ${describe(root)}."
+                }
             )
         }
-        // An empty predictions list is a valid result: no target was visible in this frame.
+        // A genuinely empty predictions container is a valid no-target frame.
         return suppressOverlaps(output.toFloatArray())
     }
 
@@ -126,6 +133,33 @@ object RoboflowWorkflowClient {
                 found
             }
             is JSONArray -> (0 until value.length()).any { containsPredictionOutput(value.opt(it)) }
+            else -> false
+        }
+    }
+
+    private fun hasNonEmptyPredictionOutput(value: Any?, insidePredictionContainer: Boolean = false): Boolean {
+        return when (value) {
+            is JSONObject -> {
+                if (insidePredictionContainer && value.length() > 0) return true
+                val keys = value.keys()
+                var found = false
+                while (keys.hasNext() && !found) {
+                    val key = keys.next()
+                    val child = value.opt(key)
+                    val isPredictionKey = key.equals("predictions", true) ||
+                        key.equals("detections", true) || key.equals("objects", true)
+                    if (isPredictionKey && child is JSONArray && child.length() > 0) {
+                        found = true
+                    } else if (child is JSONObject || child is JSONArray) {
+                        found = hasNonEmptyPredictionOutput(child, insidePredictionContainer || isPredictionKey)
+                    }
+                }
+                found
+            }
+            is JSONArray -> {
+                if (insidePredictionContainer && value.length() > 0) true
+                else (0 until value.length()).any { hasNonEmptyPredictionOutput(value.opt(it), insidePredictionContainer) }
+            }
             else -> false
         }
     }
