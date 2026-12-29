@@ -26,6 +26,8 @@ import java.util.concurrent.atomic.AtomicInteger
 class CaptureService : Service() {
     companion object {
         const val ACTION_ANALYSIS = "com.dodgeai.ANALYSIS"
+        const val ACTION_HIDE_OVERLAY_FOR_CAPTURE = "com.dodgeai.HIDE_OVERLAY_FOR_CAPTURE"
+        const val ACTION_SHOW_OVERLAY_AFTER_CAPTURE = "com.dodgeai.SHOW_OVERLAY_AFTER_CAPTURE"
         const val EXTRA_PROJECTILES = "projectiles"
         const val EXTRA_THREAT = "threat"
         const val EXTRA_DODGE_X = "dodgeX"
@@ -64,6 +66,8 @@ class CaptureService : Service() {
     @Volatile private var lastCloudSuccessNs = 0L
     @Volatile private var cloudStatus = "Initialisation du workflow Roboflow…"
     private var lastCloudNs = 0L
+    @Volatile private var awaitingCleanCapture = false
+    @Volatile private var cleanCaptureCountdown = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running.get()) return START_NOT_STICKY
@@ -166,9 +170,21 @@ class CaptureService : Service() {
         val dt = if (lastNs == 0L) 1f / 30f
             else ((now - lastNs) / 1e9).toFloat().coerceIn(0.005f, 0.12f)
         lastNs = now
-        if (now - lastCloudNs >= 900_000_000L) {
+        if (awaitingCleanCapture) {
+            if (cleanCaptureCountdown > 0) {
+                cleanCaptureCountdown--
+            } else {
+                // The overlay has been hidden for two frames. Use a clean game
+                // frame so Roboflow never learns from its own drawn rectangles.
+                awaitingCleanCapture = false
+                scheduleRoboflow(bytes, image.width, image.height, plane.rowStride, plane.pixelStride)
+                sendBroadcast(Intent(ACTION_SHOW_OVERLAY_AFTER_CAPTURE).setPackage(packageName))
+            }
+        } else if (now - lastCloudNs >= 900_000_000L && !cloudInFlight.get()) {
             lastCloudNs = now
-            scheduleRoboflow(bytes, image.width, image.height, plane.rowStride, plane.pixelStride)
+            awaitingCleanCapture = true
+            cleanCaptureCountdown = 2
+            sendBroadcast(Intent(ACTION_HIDE_OVERLAY_FOR_CAPTURE).setPackage(packageName))
         }
         val result = NativeEngine.processRgba(
             bytes, image.width, image.height, plane.rowStride,
@@ -350,6 +366,8 @@ class CaptureService : Service() {
 
     override fun onDestroy() {
         running.set(false)
+        awaitingCleanCapture = false
+        sendBroadcast(Intent(ACTION_SHOW_OVERLAY_AFTER_CAPTURE).setPackage(packageName))
         displayManager?.unregisterDisplayListener(displayListener)
         displayManager = null
         reader?.setOnImageAvailableListener(null, null)
