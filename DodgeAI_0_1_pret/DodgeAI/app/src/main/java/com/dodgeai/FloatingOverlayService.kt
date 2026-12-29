@@ -140,7 +140,7 @@ class FloatingOverlayService : Service() {
         )
         // Do not set FLAG_SECURE on this full-screen transparent layer: Android
         // can redact the entire window to black in MediaProjection frames.
-        // The small control panel remains secure separately.
+        // Both overlay windows are hidden briefly before each Roboflow capture.
         wm.addView(hitboxView, layerParams)
         buildMenu()
         val filter = IntentFilter(CaptureService.ACTION_ANALYSIS)
