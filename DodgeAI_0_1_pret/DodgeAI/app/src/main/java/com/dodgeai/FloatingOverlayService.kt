@@ -1,5 +1,6 @@
 package com.dodgeai
 
+import androidx.core.content.ContextCompat
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -144,12 +145,7 @@ class FloatingOverlayService : Service() {
         wm.addView(hitboxView, layerParams)
         buildMenu()
         val filter = IntentFilter(CaptureService.ACTION_ANALYSIS)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(receiver, filter)
-        }
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         initialized = true
     }
 
