@@ -189,32 +189,46 @@ class CaptureService : Service() {
                     pixels[y * width + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
                 }
             }
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+            val fullBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            fullBitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+            // Limit upload size to reduce mobile data, memory pressure and workflow latency.
+            val maxSide = 960
+            val ratio = minOf(1f, maxSide.toFloat() / maxOf(width, height))
+            val requestBitmap = if (ratio < 1f) {
+                Bitmap.createScaledBitmap(
+                    fullBitmap,
+                    (width * ratio).toInt().coerceAtLeast(1),
+                    (height * ratio).toInt().coerceAtLeast(1),
+                    true
+                ).also { fullBitmap.recycle() }
+            } else fullBitmap
             Thread {
                 try {
-                    val raw = RoboflowWorkflowClient.detect(bitmap, key)
+                    val raw = RoboflowWorkflowClient.detect(requestBitmap, key)
                     val normalized = FloatArray(raw.size)
                     var i = 0
                     while (i + 5 < raw.size) {
-                        val isNormalized = raw[i] <= 1f && raw[i + 1] <= 1f && raw[i + 2] <= 1f && raw[i + 3] <= 1f
-                        normalized[i] = if (isNormalized) raw[i] else raw[i] / width
-                        normalized[i + 1] = if (isNormalized) raw[i + 1] else raw[i + 1] / height
-                        normalized[i + 2] = if (isNormalized) raw[i + 2] else raw[i + 2] / width
-                        normalized[i + 3] = if (isNormalized) raw[i + 3] else raw[i + 3] / height
+                        val isNormalized = raw[i] in 0f..1f && raw[i + 1] in 0f..1f &&
+                            raw[i + 2] in 0f..1f && raw[i + 3] in 0f..1f
+                        normalized[i] = if (isNormalized) raw[i] else raw[i] / requestBitmap.width
+                        normalized[i + 1] = if (isNormalized) raw[i + 1] else raw[i + 1] / requestBitmap.height
+                        normalized[i + 2] = if (isNormalized) raw[i + 2] else raw[i + 2] / requestBitmap.width
+                        normalized[i + 3] = if (isNormalized) raw[i + 3] else raw[i + 3] / requestBitmap.height
                         normalized[i + 4] = raw[i + 4]
                         normalized[i + 5] = raw[i + 5]
                         i += 6
                     }
                     cloudDetections = normalized
                     cloudReady = true
-                    cloudStatus = if (normalized.isEmpty()) "Roboflow répond, mais aucune détection n’a été extraite. Vérifier le format de sortie du workflow." else "Roboflow connecté : ${normalized.size / 6} objet(s) détecté(s)."
+                    cloudStatus = if (normalized.isEmpty()) "Roboflow connecté : aucune cible dans cette image." else "Roboflow connecté : ${normalized.size / 6} objet(s) détecté(s)."
                 } catch (e: Exception) {
                     cloudReady = false
-                    val detail = (e.message ?: e.javaClass.simpleName).replace(Regex("(?i)(bearer\\s+)[^\\s]+"), "$1[masqué]").take(150)
+                    cloudDetections = FloatArray(0)
+                    val detail = (e.message ?: e.javaClass.simpleName)
+                        .replace(Regex("(?i)(bearer\\s+)[^\\s]+"), "$1[masqué]").take(150)
                     cloudStatus = "Erreur Roboflow : $detail"
                 } finally {
-                    bitmap.recycle()
+                    requestBitmap.recycle()
                     cloudInFlight.set(false)
                 }
             }.start()
