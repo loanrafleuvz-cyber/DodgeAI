@@ -1,5 +1,6 @@
 package com.dodgeai
 
+import androidx.core.content.ContextCompat
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -90,8 +91,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         val filter = IntentFilter(CaptureService.ACTION_ANALYSIS)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(analysisReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else { @Suppress("DEPRECATION") registerReceiver(analysisReceiver, filter) }
+        ContextCompat.registerReceiver(this, analysisReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         receiverRegistered = true
     }
 
