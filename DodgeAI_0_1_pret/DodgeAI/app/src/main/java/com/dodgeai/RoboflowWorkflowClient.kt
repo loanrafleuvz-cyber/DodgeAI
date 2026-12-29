@@ -137,8 +137,10 @@ object RoboflowWorkflowClient {
             label.contains("projectile") || label.contains("missile") || label == "tir" -> 6
             // Keep detections from unfamiliar Roboflow class names visible in neutral grey.
             // Team/role must never be guessed from an unknown label.
+            // Unknown but explicit labels may be shown neutrally. An object with
+            // coordinates but NO label is not a detection and must be rejected.
             label.isNotBlank() -> 7
-            else -> 7
+            else -> -1
         }
     }
 
@@ -182,10 +184,12 @@ object RoboflowWorkflowClient {
             }
         }
         if (!x.isFinite() || !y.isFinite() || !w.isFinite() || !h.isFinite() || w <= 0f || h <= 0f) return
+        if (w > 10000f || h > 10000f || kotlin.math.abs(x) > 10000f || kotlin.math.abs(y) > 10000f) return
 
         val confidence = number(p, "confidence", "score", "probability").let {
             if (it.isFinite()) it.coerceIn(0f, 1f) else 0f
         }
+        if (confidence < 0.20f) return
         out.add(x); out.add(y); out.add(w); out.add(h); out.add(id.toFloat()); out.add(confidence)
     }
 
