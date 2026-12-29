@@ -182,9 +182,16 @@ class CaptureService : Service() {
             }
         } else if (now - lastCloudNs >= 900_000_000L && !cloudInFlight.get()) {
             lastCloudNs = now
-            awaitingCleanCapture = true
-            cleanCaptureCountdown = 2
-            sendBroadcast(Intent(ACTION_HIDE_OVERLAY_FOR_CAPTURE).setPackage(packageName))
+            val keyConfigured = getSharedPreferences("dodgeai_private", MODE_PRIVATE)
+                .getString("roboflow_key", "").orEmpty().isNotBlank()
+            if (keyConfigured) {
+                awaitingCleanCapture = true
+                cleanCaptureCountdown = 2
+                sendBroadcast(Intent(ACTION_HIDE_OVERLAY_FOR_CAPTURE).setPackage(packageName))
+            } else {
+                cloudReady = false
+                cloudStatus = "Clé API Roboflow manquante : ouvre Configurer la clé API."
+            }
         }
         val result = NativeEngine.processRgba(
             bytes, image.width, image.height, plane.rowStride,
