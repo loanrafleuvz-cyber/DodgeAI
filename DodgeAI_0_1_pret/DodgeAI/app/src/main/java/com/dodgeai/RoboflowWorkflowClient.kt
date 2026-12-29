@@ -230,10 +230,13 @@ object RoboflowWorkflowClient {
         if (!x.isFinite() || !y.isFinite() || !w.isFinite() || !h.isFinite() || w <= 0f || h <= 0f) return
         if (w > 10000f || h > 10000f || kotlin.math.abs(x) > 10000f || kotlin.math.abs(y) > 10000f) return
 
-        val confidence = number(p, "confidence", "score", "probability").let {
-            if (it.isFinite()) it.coerceIn(0f, 1f) else 0f
+        val rawConfidence = number(p, "confidence", "score", "probability").let {
+            if (it.isFinite()) it else number(box, "confidence", "score", "probability")
         }
-        if (confidence < 0.35f) return
+        // Some custom Workflow blocks omit confidence. Keep a correctly labelled
+        // box in that case, but mark its score as unknown instead of inventing one.
+        val confidence = if (rawConfidence.isFinite()) rawConfidence.coerceIn(0f, 1f) else -1f
+        if (confidence >= 0f && confidence < 0.35f) return
         // Some workflow outputs repeat the same prediction in both "predictions"
         // and "outputs". Keep each rectangle only once.
         val signature = listOf(x, y, w, h, id.toFloat()).joinToString("|") { "%.3f".format(java.util.Locale.US, it) }
