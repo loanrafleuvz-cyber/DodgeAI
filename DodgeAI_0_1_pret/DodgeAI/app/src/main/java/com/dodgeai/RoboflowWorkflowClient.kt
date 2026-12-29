@@ -55,6 +55,17 @@ object RoboflowWorkflowClient {
         return output.toFloatArray()
     }
 
+    private fun normalizeLabel(value: String): String {
+        return value.trim().lowercase()
+            .replace("é", "e").replace("è", "e").replace("ê", "e")
+            .replace("à", "a").replace("â", "a")
+            .replace("ù", "u").replace("û", "u")
+            .replace("î", "i").replace("ï", "i")
+            .replace("ô", "o").replace("ç", "c")
+            .replace(Regex("[^a-z0-9_ ]"), " ")
+            .replace(Regex("\\s+"), " ")
+    }
+
     private fun collect(value: Any?, out: MutableList<Float>) {
         when (value) {
             is JSONObject -> {
@@ -62,13 +73,22 @@ object RoboflowWorkflowClient {
                 if (predictions != null) {
                     for (i in 0 until predictions.length()) {
                         val p = predictions.optJSONObject(i) ?: continue
-                        val label = p.optString("class", p.optString("label", "")).lowercase()
+                        // Roboflow workflow currently emits generic labels such as
+                        // "Brawler inconnu" and "Projectile". Keep those detections
+                        // visible without inventing team ownership.
+                        val rawLabel = sequenceOf("class", "label", "class_name", "name")
+                            .map { p.optString(it, "") }
+                            .firstOrNull { it.isNotBlank() }
+                            .orEmpty()
+                        val label = normalizeLabel(rawLabel)
                         val id = when {
-                            label in setOf("player", "self", "me", "player_position") -> 0
-                            label in setOf("enemy", "opponent", "enemy_position") -> 1
-                            label in setOf("ally", "teammate", "team_mate", "friendly") -> 2
-                            label in setOf("enemy_projectile", "projectile_enemy", "enemy_bullet") -> 3
-                            label in setOf("ally_projectile", "friendly_projectile", "ally_bullet") -> 4
+                            label in setOf("player", "self", "me", "player_position", "joueur") -> 0
+                            label in setOf("enemy", "opponent", "enemy_position", "ennemi") -> 1
+                            label in setOf("ally", "teammate", "team_mate", "friendly", "allie") -> 2
+                            label in setOf("enemy_projectile", "projectile_enemy", "enemy_bullet", "projectile_ennemi") -> 3
+                            label in setOf("ally_projectile", "friendly_projectile", "ally_bullet", "projectile_allie") -> 4
+                            label.startsWith("brawler") || label.startsWith("brawleur") -> 5
+                            label == "projectile" || label == "projectiles" || label == "tir" || label == "missile" -> 6
                             else -> -1
                         }
                         if (id < 0) continue
