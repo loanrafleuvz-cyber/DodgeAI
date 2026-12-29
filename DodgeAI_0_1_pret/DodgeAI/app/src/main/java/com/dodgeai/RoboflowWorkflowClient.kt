@@ -63,7 +63,50 @@ object RoboflowWorkflowClient {
             )
         }
         // An empty predictions list is a valid result: no target was visible in this frame.
-        return output.toFloatArray()
+        return suppressOverlaps(output.toFloatArray())
+    }
+
+    // Non-maximum suppression removes multiple overlapping boxes for the same
+    // object while preserving separate nearby projectiles and different classes.
+    private fun suppressOverlaps(values: FloatArray): FloatArray {
+        if (values.size < 12) return values
+        val count = values.size / 6
+        val order = (0 until count).sortedByDescending { values[it * 6 + 5] }
+        val kept = ArrayList<Int>()
+        for (index in order) {
+            val offset = index * 6
+            val cx = values[offset]
+            val cy = values[offset + 1]
+            val w = values[offset + 2]
+            val h = values[offset + 3]
+            val classId = values[offset + 4]
+            val left = cx - w / 2f
+            val top = cy - h / 2f
+            val right = cx + w / 2f
+            val bottom = cy + h / 2f
+            var overlaps = false
+            for (chosen in kept) {
+                val other = chosen * 6
+                if (values[other + 4] != classId) continue
+                val ol = values[other] - values[other + 2] / 2f
+                val ot = values[other + 1] - values[other + 3] / 2f
+                val oright = values[other] + values[other + 2] / 2f
+                val obottom = values[other + 1] + values[other + 3] / 2f
+                val iw = (minOf(right, oright) - maxOf(left, ol)).coerceAtLeast(0f)
+                val ih = (minOf(bottom, obottom) - maxOf(top, ot)).coerceAtLeast(0f)
+                val intersection = iw * ih
+                val union = w * h + values[other + 2] * values[other + 3] - intersection
+                val iou = if (union > 0f) intersection / union else 0f
+                if (iou > 0.65f) {
+                    overlaps = true
+                    break
+                }
+            }
+            if (!overlaps) kept.add(index)
+        }
+        val result = ArrayList<Float>(kept.size * 6)
+        for (index in kept) for (j in 0..5) result.add(values[index * 6 + j])
+        return result.toFloatArray()
     }
 
     private fun containsPredictionOutput(value: Any?): Boolean {
@@ -190,7 +233,7 @@ object RoboflowWorkflowClient {
         val confidence = number(p, "confidence", "score", "probability").let {
             if (it.isFinite()) it.coerceIn(0f, 1f) else 0f
         }
-        if (confidence < 0.20f) return
+        if (confidence < 0.35f) return
         // Some workflow outputs repeat the same prediction in both "predictions"
         // and "outputs". Keep each rectangle only once.
         val signature = listOf(x, y, w, h, id.toFloat()).joinToString("|") { "%.3f".format(java.util.Locale.US, it) }
