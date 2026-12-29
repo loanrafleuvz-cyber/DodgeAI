@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -51,21 +52,47 @@ object RoboflowWorkflowClient {
     }
 
     private fun parse(json: String): FloatArray {
-        val root = JSONObject(json)
+        val root = JSONTokener(json).nextValue()
         val output = ArrayList<Float>()
         collect(root, output)
-        if (output.isEmpty()) {
+        if (output.isEmpty() && !containsPredictionOutput(root)) {
             throw IllegalStateException(
-                "Réponse reçue, mais aucune boîte exploitable. Structure: ${describe(root)}. " +
-                    "Le workflow doit exposer les prédictions (pas seulement output_image)."
+                "Réponse reçue sans sortie de prédictions exploitable. Structure: ${describe(root)}. " +
+                    "Dans Roboflow, expose le bloc Predictions en sortie, pas seulement output_image."
             )
         }
+        // An empty predictions list is a valid result: no target was visible in this frame.
         return output.toFloatArray()
     }
 
-    private fun describe(value: JSONObject): String {
-        val keys = value.keys().asSequence().take(12).toList()
-        return keys.joinToString(", ").ifBlank { "objet JSON vide" }.take(100)
+    private fun containsPredictionOutput(value: Any?): Boolean {
+        return when (value) {
+            is JSONObject -> {
+                val keys = value.keys()
+                var found = false
+                while (keys.hasNext() && !found) {
+                    val key = keys.next()
+                    val child = value.opt(key)
+                    if (key.equals("predictions", true) || key.equals("detections", true) ||
+                        key.equals("objects", true)) found = child is JSONArray || child is JSONObject
+                    if (!found && (child is JSONObject || child is JSONArray)) {
+                        found = containsPredictionOutput(child)
+                    }
+                }
+                found
+            }
+            is JSONArray -> (0 until value.length()).any { containsPredictionOutput(value.opt(it)) }
+            else -> false
+        }
+    }
+
+    private fun describe(value: Any?): String {
+        val keys = when (value) {
+            is JSONObject -> value.keys().asSequence().take(12).toList()
+            is JSONArray -> listOf("tableau[${value.length()}]")
+            else -> listOf(value?.javaClass?.simpleName ?: "vide")
+        }
+        return keys.joinToString(", ").ifBlank { "sortie vide" }.take(100)
     }
 
     private fun normalizeLabel(value: String): String {
@@ -111,15 +138,26 @@ object RoboflowWorkflowClient {
         if (id < 0) return
 
         // Some workflow blocks put the rectangle in a nested object.
-        val box = p.optJSONObject("bounding_box")
+        val boxObject = p.optJSONObject("bounding_box")
             ?: p.optJSONObject("bbox")
             ?: p.optJSONObject("box")
-            ?: p
+        val boxArray = p.optJSONArray("bounding_box")
+            ?: p.optJSONArray("bbox")
+            ?: p.optJSONArray("box")
+        val box = boxObject ?: p
 
-        var x = number(box, "x", "center_x", "cx")
-        var y = number(box, "y", "center_y", "cy")
-        var w = number(box, "width", "w")
-        var h = number(box, "height", "h")
+        var x = if (boxArray != null && boxArray.length() >= 4) {
+            (boxArray.opt(0) as? Number)?.toFloat() ?: Float.NaN
+        } else number(box, "x", "center_x", "cx")
+        var y = if (boxArray != null && boxArray.length() >= 4) {
+            (boxArray.opt(1) as? Number)?.toFloat() ?: Float.NaN
+        } else number(box, "y", "center_y", "cy")
+        var w = if (boxArray != null && boxArray.length() >= 4) {
+            (boxArray.opt(2) as? Number)?.toFloat() ?: Float.NaN
+        } else number(box, "width", "w")
+        var h = if (boxArray != null && boxArray.length() >= 4) {
+            (boxArray.opt(3) as? Number)?.toFloat() ?: Float.NaN
+        } else number(box, "height", "h")
 
         // Support corner coordinates as well as center-x/center-y rectangles.
         if (!x.isFinite() || !y.isFinite() || !w.isFinite() || !h.isFinite()) {
