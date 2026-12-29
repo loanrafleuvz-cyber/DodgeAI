@@ -140,7 +140,12 @@ object RoboflowWorkflowClient {
     private fun hasNonEmptyPredictionOutput(value: Any?, insidePredictionContainer: Boolean = false): Boolean {
         return when (value) {
             is JSONObject -> {
-                if (insidePredictionContainer && value.length() > 0) return true
+                val detectionFields = arrayOf(
+                    "class", "label", "class_name", "name", "category",
+                    "x", "center_x", "cx", "bbox", "bounding_box", "box",
+                    "x_min", "xmin", "left", "x1"
+                )
+                if (insidePredictionContainer && detectionFields.any { value.has(it) }) return true
                 val keys = value.keys()
                 var found = false
                 while (keys.hasNext() && !found) {
