@@ -21,6 +21,7 @@ import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class CaptureService : Service() {
     companion object {
@@ -51,6 +52,7 @@ class CaptureService : Service() {
     private var workerThread: HandlerThread? = null
     private var worker: Handler? = null
     private val running = AtomicBoolean(false)
+    private val captureGeneration = AtomicInteger(0)
     private var lastNs = 0L
     private var lastBroadcastNs = 0L
     private var lastVisionNs = 0L
@@ -137,6 +139,7 @@ class CaptureService : Service() {
 
         // Resize MediaProjection when the device rotates; VirtualDisplay otherwise
         // retains the initial dimensions and produces misaligned overlay coordinates.
+        captureGeneration.incrementAndGet()
         val replacement = createImageReader(newWidth, newHeight)
         val previous = reader
         reader = replacement
@@ -225,6 +228,7 @@ class CaptureService : Service() {
 
 
     private fun scheduleRoboflow(bytes: ByteArray, width: Int, height: Int, rowStride: Int, pixelStride: Int) {
+        val requestGeneration = captureGeneration.get()
         val key = getSharedPreferences("dodgeai_private", MODE_PRIVATE).getString("roboflow_key", "").orEmpty()
         if (key.isBlank()) {
             cloudReady = false
@@ -261,6 +265,7 @@ class CaptureService : Service() {
             Thread {
                 try {
                     val raw = RoboflowWorkflowClient.detect(requestBitmap, key)
+                    if (!running.get() || requestGeneration != captureGeneration.get()) return@Thread
                     val normalized = FloatArray(raw.size)
                     var i = 0
                     while (i + 5 < raw.size) {
@@ -290,16 +295,19 @@ class CaptureService : Service() {
                         }
                         j += 6
                     }
+                    if (!running.get() || requestGeneration != captureGeneration.get()) return@Thread
                     cloudDetections = valid.toFloatArray()
                     lastCloudSuccessNs = System.nanoTime()
                     cloudReady = true
                     cloudStatus = if (valid.isEmpty()) "Roboflow connecté : aucune cible dans cette image." else "Roboflow connecté : ${valid.size / 6} objet(s) détecté(s)."
                 } catch (e: Exception) {
-                    cloudReady = false
-                    cloudDetections = FloatArray(0)
+                    if (requestGeneration == captureGeneration.get() && running.get()) {
+                        cloudReady = false
+                        cloudDetections = FloatArray(0)
                     val detail = (e.message ?: e.javaClass.simpleName)
                         .replace(Regex("(?i)(bearer\\s+)[^\\s]+"), "$1[masqué]").take(150)
-                    cloudStatus = "Erreur Roboflow : $detail"
+                        cloudStatus = "Erreur Roboflow : $detail"
+                    }
                 } finally {
                     requestBitmap.recycle()
                     cloudInFlight.set(false)
