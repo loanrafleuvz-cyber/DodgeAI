@@ -286,10 +286,14 @@ class FloatingOverlayService : Service() {
                 while (i + 5 < values.size) {
                     val sourceW = captureWidth.takeIf { it > 0 }?.toFloat() ?: width.toFloat()
                     val sourceH = captureHeight.takeIf { it > 0 }?.toFloat() ?: height.toFloat()
-                    val cx = values[i] * sourceW - viewOrigin[0]
-                    val cy = values[i + 1] * sourceH - viewOrigin[1]
-                    val halfW = (values[i + 2] * sourceW * 0.5f).coerceAtLeast(5f)
-                    val halfH = (values[i + 3] * sourceH * 0.5f).coerceAtLeast(5f)
+                    // Scale as well as translate: overlay windows can be inset or
+                    // measured slightly differently from MediaProjection's real display.
+                    val scaleX = width.toFloat() / sourceW
+                    val scaleY = height.toFloat() / sourceH
+                    val cx = (values[i] * sourceW - viewOrigin[0]) * scaleX
+                    val cy = (values[i + 1] * sourceH - viewOrigin[1]) * scaleY
+                    val halfW = (values[i + 2] * sourceW * 0.5f * scaleX).coerceAtLeast(5f)
+                    val halfH = (values[i + 3] * sourceH * 0.5f * scaleY).coerceAtLeast(5f)
                     val classId = values[i + 4].toInt()
                     val confidence = values[i + 5]
                     boxPaint.color = when (classId) {
