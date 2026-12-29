@@ -303,13 +303,16 @@ class FloatingOverlayService : Service() {
                 while (i + 5 < values.size) {
                     val sourceW = captureWidth.takeIf { it > 0 }?.toFloat() ?: width.toFloat()
                     val sourceH = captureHeight.takeIf { it > 0 }?.toFloat() ?: height.toFloat()
-                    // Capture and overlay use the same physical-pixel coordinate space.
-                    // Only translate from screen coordinates into this View's local origin;
-                    // scaling here would distort positions when system insets are present.
-                    val cx = values[i] * sourceW - viewOrigin[0]
-                    val cy = values[i + 1] * sourceH - viewOrigin[1]
-                    val halfW = (values[i + 2] * sourceW * 0.5f).coerceAtLeast(5f)
-                    val halfH = (values[i + 3] * sourceH * 0.5f).coerceAtLeast(5f)
+                    // The OPPO A53s panel is 720x1600 (20:9), but Android may
+                    // expose a different capture or overlay size after system bars,
+                    // display scaling, rotation, or compatibility-mode changes.
+                    // Map capture pixels into this View's actual local dimensions.
+                    val scaleX = width.toFloat() / sourceW
+                    val scaleY = height.toFloat() / sourceH
+                    val cx = (values[i] * sourceW - viewOrigin[0]) * scaleX
+                    val cy = (values[i + 1] * sourceH - viewOrigin[1]) * scaleY
+                    val halfW = (values[i + 2] * sourceW * 0.5f * scaleX).coerceAtLeast(5f)
+                    val halfH = (values[i + 3] * sourceH * 0.5f * scaleY).coerceAtLeast(5f)
                     val classId = values[i + 4].toInt()
                     val confidence = values[i + 5]
                     boxPaint.color = when (classId) {
