@@ -173,20 +173,20 @@ class FloatingOverlayService : Service() {
     private fun buildMenu() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(8, 8, 8, 8)
+            setPadding(4, 4, 4, 4)
             setBackgroundColor(Color.argb(242, 18, 24, 36))
         }
         val title = TextView(this).apply {
-            text = "DODGEAI  •  VERSION DE TEST"
+            text = "DodgeAI"
             setTextColor(Color.WHITE)
-            textSize = 11f
+            textSize = 9f
             setTypeface(null, android.graphics.Typeface.BOLD)
         }
         statusView = TextView(this).apply {
             text = "Initialisation du suivi…"
             setTextColor(Color.LTGRAY)
-            textSize = 11f
-            setPadding(0, 7, 0, 7)
+            textSize = 9f
+            setPadding(0, 3, 0, 3)
         }
         val legendTitle = TextView(this).apply {
             text = "AFFICHAGE CIBLE"
@@ -202,8 +202,8 @@ class FloatingOverlayService : Service() {
         warningView = TextView(this).apply {
             text = "Chargement du modèle IA…"
             setTextColor(Color.rgb(255, 205, 115))
-            textSize = 10f
-            setPadding(0, 8, 0, 8)
+            textSize = 9f
+            setPadding(0, 4, 0, 4)
         }
         toggleButton = Button(this).apply {
             text = "Pistes : ACTIVÉES"
@@ -219,7 +219,12 @@ class FloatingOverlayService : Service() {
             }
         }
         val minimize = Button(this).apply {
-            text = "Réduire"
+            text = "＋"
+            isAllCaps = false
+            textSize = 10f
+            minHeight = 24
+            minWidth = 28
+            setPadding(0, 0, 0, 0)
             setOnClickListener {
                 menuExpanded = !menuExpanded
                 statusView?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
@@ -227,23 +232,28 @@ class FloatingOverlayService : Service() {
                 legend.visibility = if (menuExpanded) View.VISIBLE else View.GONE
                 warningView?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
                 toggleButton?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
-                text = if (menuExpanded) "Réduire" else "Ouvrir"
+                text = if (menuExpanded) "−" else "＋"
             }
         }
 
-        panel.addView(title)
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(minimize, LinearLayout.LayoutParams(28, 24))
+        }
+        panel.addView(header)
         panel.addView(statusView)
         panel.addView(legendTitle)
         panel.addView(legend)
         panel.addView(warningView)
         panel.addView(toggleButton)
-        panel.addView(minimize)
         statusView?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
         legendTitle.visibility = if (menuExpanded) View.VISIBLE else View.GONE
         legend.visibility = if (menuExpanded) View.VISIBLE else View.GONE
         warningView?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
         toggleButton?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
-        minimize.text = if (menuExpanded) "Réduire" else "Ouvrir"
+        minimize.text = if (menuExpanded) "−" else "＋"
 
         menuView = panel
         menuParams = WindowManager.LayoutParams(
