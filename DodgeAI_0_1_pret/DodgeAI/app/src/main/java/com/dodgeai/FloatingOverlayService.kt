@@ -81,9 +81,14 @@ class FloatingOverlayService : Service() {
             captureWidth = intent.getIntExtra(CaptureService.EXTRA_CAPTURE_WIDTH, 0)
             captureHeight = intent.getIntExtra(CaptureService.EXTRA_CAPTURE_HEIGHT, 0)
             val count = if (visionReady) detections.size / 6 else tracks.size / TRACK_SIZE
-            statusView?.text = if (visionReady) "$count objet(s) détecté(s) • écran ${captureWidth}×${captureHeight}" else "$count zone(s) de mouvement • classification indisponible"
+            val localMode = cloudStatus.startsWith("Mode local")
+            statusView?.text = if (visionReady) "$count objet(s) détecté(s) • ${if (localMode) "IA locale" else "analyse cloud"} • écran ${captureWidth}×${captureHeight}" else "$count zone(s) de mouvement • classification indisponible"
             warningView?.apply {
-                text = if (visionReady) "Roboflow : Brawlers et projectiles génériques visibles. Équipe non déterminée = cadre neutre.\n$cloudStatus" else "Cadres gris = mouvement seulement, pas une identification de Brawler.\n$cloudStatus"
+                text = when {
+                    localMode -> "Détection TFLite exécutée directement sur le téléphone. Aucune réponse Roboflow n'est nécessaire pendant le jeu.\n$cloudStatus"
+                    visionReady -> "Roboflow : détections cloud affichées en secours.\n$cloudStatus"
+                    else -> "Modèle TFLite local absent et Roboflow indisponible : aucune identification fiable.\n$cloudStatus"
+                }
                 setTextColor(if (visionReady) Color.rgb(120, 220, 150) else Color.rgb(255, 205, 115))
             }
             hitboxView?.invalidate()
