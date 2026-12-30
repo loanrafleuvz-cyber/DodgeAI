@@ -48,7 +48,7 @@ class FloatingOverlayService : Service() {
     private var toggleButton: Button? = null
     private var warningView: TextView? = null
     private var hitboxesEnabled = true
-    private var menuExpanded = true
+    private var menuExpanded = false
     private var initialized = false
     @Volatile private var tracks = FloatArray(0)
     @Volatile private var detections = FloatArray(0)
@@ -159,12 +159,12 @@ class FloatingOverlayService : Service() {
             setPadding(0, 3, 0, 3)
         }
         val swatch = View(this).apply { setBackgroundColor(color) }
-        row.addView(swatch, LinearLayout.LayoutParams(12, 12))
+        row.addView(swatch, LinearLayout.LayoutParams(9, 9))
         val text = TextView(this).apply {
             this.text = label
             setTextColor(Color.LTGRAY)
-            textSize = 11f
-            setPadding(9, 0, 0, 0)
+            textSize = 9f
+            setPadding(5, 0, 0, 0)
         }
         row.addView(text)
         panel.addView(row)
@@ -173,13 +173,13 @@ class FloatingOverlayService : Service() {
     private fun buildMenu() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(18, 14, 18, 14)
+            setPadding(8, 8, 8, 8)
             setBackgroundColor(Color.argb(242, 18, 24, 36))
         }
         val title = TextView(this).apply {
             text = "DODGEAI  •  VERSION DE TEST"
             setTextColor(Color.WHITE)
-            textSize = 15f
+            textSize = 11f
             setTypeface(null, android.graphics.Typeface.BOLD)
         }
         statusView = TextView(this).apply {
@@ -191,7 +191,7 @@ class FloatingOverlayService : Service() {
         val legendTitle = TextView(this).apply {
             text = "AFFICHAGE CIBLE"
             setTextColor(Color.WHITE)
-            textSize = 10f
+            textSize = 9f
             setPadding(0, 5, 0, 2)
         }
         val legend = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -207,6 +207,11 @@ class FloatingOverlayService : Service() {
         }
         toggleButton = Button(this).apply {
             text = "Pistes : ACTIVÉES"
+            isAllCaps = false
+            textSize = 10f
+            minHeight = 32
+            minWidth = 0
+            setPadding(6, 3, 6, 3)
             setOnClickListener {
                 hitboxesEnabled = !hitboxesEnabled
                 text = if (hitboxesEnabled) "Pistes : ACTIVÉES" else "Pistes : DÉSACTIVÉES"
@@ -233,6 +238,12 @@ class FloatingOverlayService : Service() {
         panel.addView(warningView)
         panel.addView(toggleButton)
         panel.addView(minimize)
+        statusView?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
+        legendTitle.visibility = if (menuExpanded) View.VISIBLE else View.GONE
+        legend.visibility = if (menuExpanded) View.VISIBLE else View.GONE
+        warningView?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
+        toggleButton?.visibility = if (menuExpanded) View.VISIBLE else View.GONE
+        minimize.text = if (menuExpanded) "Réduire" else "Ouvrir"
 
         menuView = panel
         menuParams = WindowManager.LayoutParams(
@@ -243,8 +254,8 @@ class FloatingOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 18
-            y = 90
+            x = 8
+            y = 72
         }
         panel.setOnTouchListener(object : View.OnTouchListener {
             var downX = 0f
@@ -279,12 +290,12 @@ class FloatingOverlayService : Service() {
     private inner class HitboxView(context: Context) : View(context) {
         private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 3.5f
+            strokeWidth = 2f
             color = Color.rgb(185, 195, 210)
         }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            textSize = 24f
+            textSize = 13f
             color = Color.rgb(225, 230, 238)
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         }
@@ -311,7 +322,7 @@ class FloatingOverlayService : Service() {
                     val scaleY = height.toFloat() / sourceH
                     val cx = (values[i] * sourceW - viewOrigin[0]) * scaleX
                     val cy = (values[i + 1] * sourceH - viewOrigin[1]) * scaleY
-                    val halfW = (values[i + 2] * sourceW * 0.5f * scaleX).coerceAtLeast(5f)
+                    val halfW = (values[i + 2] * sourceW * 0.5f * scaleX).coerceAtLeast(3f)
                     val halfH = (values[i + 3] * sourceH * 0.5f * scaleY).coerceAtLeast(5f)
                     val classId = values[i + 4].toInt()
                     val confidence = values[i + 5]
@@ -325,7 +336,7 @@ class FloatingOverlayService : Service() {
                     }
                     textPaint.color = boxPaint.color
                     val box = RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
-                    canvas.drawRoundRect(box, 7f, 7f, boxPaint)
+                    canvas.drawRoundRect(box, 4f, 4f, boxPaint)
                     val label = when (classId) {
                         0 -> "JOUEUR"
                         1 -> "ENNEMI"
