@@ -211,8 +211,9 @@ class CaptureService : Service() {
         }
         // Recompute tracked boxes on every captured frame (about 30-60 fps):
         // match identities, smooth movement and briefly predict between cloud replies.
-        detections = detectionTracker.snapshot(now)
-        val cloudActive = detections.isNotEmpty()
+        val trackedDetections = detectionTracker.snapshot(now)
+        detections = if (trackedDetections.isNotEmpty()) trackedDetections else lastDetections
+        val cloudActive = trackedDetections.isNotEmpty()
         cloudReady = cloudActive
         if (now - lastBroadcastNs >= 100_000_000L) {
             lastBroadcastNs = now
