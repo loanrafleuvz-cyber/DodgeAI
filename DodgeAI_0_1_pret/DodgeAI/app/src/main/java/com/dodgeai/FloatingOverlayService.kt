@@ -309,8 +309,11 @@ class FloatingOverlayService : Service() {
                     // Map capture pixels into this View's actual local dimensions.
                     val scaleX = width.toFloat() / sourceW
                     val scaleY = height.toFloat() / sourceH
-                    val cx = (values[i] * sourceW - viewOrigin[0]) * scaleX
-                    val cy = (values[i + 1] * sourceH - viewOrigin[1]) * scaleY
+                    // First scale capture pixels into overlay-local pixel units, then subtract
+                    // the overlay's on-screen origin. Subtracting before scaling shifts
+                    // every box when capture and overlay dimensions differ.
+                    val cx = values[i] * sourceW * scaleX - viewOrigin[0]
+                    val cy = values[i + 1] * sourceH * scaleY - viewOrigin[1]
                     val halfW = (values[i + 2] * sourceW * 0.5f * scaleX).coerceAtLeast(5f)
                     val halfH = (values[i + 3] * sourceH * 0.5f * scaleY).coerceAtLeast(5f)
                     val classId = values[i + 4].toInt()
