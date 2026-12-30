@@ -1,0 +1,4 @@
+roboflow>=1.1.50
+PyYAML>=6.0
+ultralytics>=8.3.0
+huggingface_hub>=0.26.0
