@@ -62,12 +62,9 @@ class CaptureService : Service() {
     private var visionDetector: VisionDetector? = null
     private val cloudInFlight = AtomicBoolean(false)
     @Volatile private var cloudReady = false
-    @Volatile private var cloudDetections = FloatArray(0)
-    @Volatile private var lastCloudSuccessNs = 0L
+    private val detectionTracker = DetectionTracker()
     @Volatile private var cloudStatus = "Initialisation du workflow Roboflow…"
     private var lastCloudNs = 0L
-    @Volatile private var awaitingCleanCapture = false
-    @Volatile private var cleanCaptureCountdown = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running.get()) return START_NOT_STICKY
@@ -155,7 +152,7 @@ class CaptureService : Service() {
         previous?.setOnImageAvailableListener(null, null)
         previous?.close()
         cloudReady = false
-        cloudDetections = FloatArray(0)
+        detectionTracker.reset()
         cloudStatus = "Orientation écran mise à jour : ${newWidth}×${newHeight}."
     }
 
@@ -170,24 +167,15 @@ class CaptureService : Service() {
         val dt = if (lastNs == 0L) 1f / 30f
             else ((now - lastNs) / 1e9).toFloat().coerceIn(0.005f, 0.12f)
         lastNs = now
-        if (awaitingCleanCapture) {
-            if (cleanCaptureCountdown > 0) {
-                cleanCaptureCountdown--
-            } else {
-                // The overlay has been hidden for three frames. Use a clean game
-                // frame so Roboflow never learns from its own drawn rectangles.
-                awaitingCleanCapture = false
-                scheduleRoboflow(bytes, image.width, image.height, plane.rowStride, plane.pixelStride)
-                sendBroadcast(Intent(ACTION_SHOW_OVERLAY_AFTER_CAPTURE).setPackage(packageName))
-            }
-        } else if (now - lastCloudNs >= 900_000_000L && !cloudInFlight.get()) {
+        // Analyse en continu du flux MediaProjection. L'overlay reste visible :
+        // on ne le masque plus à chaque requête, ce qui supprimait les hitboxes
+        // par intermittence pendant le jeu.
+        if (now - lastCloudNs >= 900_000_000L && !cloudInFlight.get()) {
             lastCloudNs = now
             val keyConfigured = getSharedPreferences("dodgeai_private", MODE_PRIVATE)
                 .getString("roboflow_key", "").orEmpty().isNotBlank()
             if (keyConfigured) {
-                awaitingCleanCapture = true
-                cleanCaptureCountdown = 3
-                sendBroadcast(Intent(ACTION_HIDE_OVERLAY_FOR_CAPTURE).setPackage(packageName))
+                scheduleRoboflow(bytes, image.width, image.height, plane.rowStride, plane.pixelStride, now)
             } else {
                 cloudReady = false
                 cloudStatus = "Clé API Roboflow manquante : ouvre Configurer la clé API."
@@ -221,15 +209,11 @@ class CaptureService : Service() {
             }.toFloatArray()
             bitmap.recycle()
         }
-        // Never keep drawing an old cloud result over a moving game scene.
-        // Expire cloud boxes after 1.8 s; the API is asynchronous and may lag.
-        if (cloudReady && now - lastCloudSuccessNs > 1_800_000_000L) {
-            cloudReady = false
-            cloudDetections = FloatArray(0)
-            cloudStatus = "Détection expirée : attente d'une nouvelle réponse Roboflow."
-        }
-        val cloudActive = cloudReady
-        detections = if (cloudActive) cloudDetections else lastDetections
+        // Recompute tracked boxes on every captured frame (about 30-60 fps):
+        // match identities, smooth movement and briefly predict between cloud replies.
+        detections = detectionTracker.snapshot(now)
+        val cloudActive = detections.isNotEmpty()
+        cloudReady = cloudActive
         if (now - lastBroadcastNs >= 100_000_000L) {
             lastBroadcastNs = now
             val count = if (result.isNotEmpty()) result[0].toInt().coerceIn(0, 70) else 0
@@ -250,7 +234,10 @@ class CaptureService : Service() {
     }
 
 
-    private fun scheduleRoboflow(bytes: ByteArray, width: Int, height: Int, rowStride: Int, pixelStride: Int) {
+    private fun scheduleRoboflow(
+        bytes: ByteArray, width: Int, height: Int, rowStride: Int, pixelStride: Int,
+        capturedAtNs: Long
+    ) {
         val requestGeneration = captureGeneration.get()
         val key = getSharedPreferences("dodgeai_private", MODE_PRIVATE).getString("roboflow_key", "").orEmpty()
         if (key.isBlank()) {
@@ -319,15 +306,17 @@ class CaptureService : Service() {
                         j += 6
                     }
                     if (!running.get() || requestGeneration != captureGeneration.get()) return@Thread
-                    cloudDetections = valid.toFloatArray()
-                    lastCloudSuccessNs = System.nanoTime()
-                    cloudReady = true
-                    cloudStatus = if (valid.isEmpty()) "Roboflow connecté : aucune cible dans cette image." else "Roboflow connecté : ${valid.size / 6} objet(s) détecté(s)."
+                    // Timestamp the boxes at capture time, not response time. This
+                    // lets the tracker compensate for network latency with motion prediction.
+                    detectionTracker.update(valid.toFloatArray(), capturedAtNs)
+                    cloudReady = valid.isNotEmpty()
+                    cloudStatus = if (valid.isEmpty()) "Roboflow connecté : aucune cible dans cette image." else "Roboflow connecté : ${valid.size / 6} objet(s), suivi interpolé actif."
                 } catch (e: Exception) {
                     if (requestGeneration == captureGeneration.get() && running.get()) {
-                        cloudReady = false
-                        cloudDetections = FloatArray(0)
-                    val detail = (e.message ?: e.javaClass.simpleName)
+                        // Keep recently tracked boxes alive through a transient API
+                        // error; the tracker expires them safely by age.
+                        cloudReady = detectionTracker.snapshot(System.nanoTime()).isNotEmpty()
+                        val detail = (e.message ?: e.javaClass.simpleName)
                         .replace(Regex("(?i)(bearer\\s+)[^\\s]+"), "$1[masqué]").take(150)
                         cloudStatus = "Erreur Roboflow : $detail"
                     }
@@ -373,8 +362,6 @@ class CaptureService : Service() {
 
     override fun onDestroy() {
         running.set(false)
-        awaitingCleanCapture = false
-        sendBroadcast(Intent(ACTION_SHOW_OVERLAY_AFTER_CAPTURE).setPackage(packageName))
         displayManager?.unregisterDisplayListener(displayListener)
         displayManager = null
         reader?.setOnImageAvailableListener(null, null)
@@ -385,9 +372,8 @@ class CaptureService : Service() {
         visionDetector?.close()
         visionDetector = null
         lastDetections = FloatArray(0)
-        cloudDetections = FloatArray(0)
+        detectionTracker.reset()
         cloudReady = false
-        lastCloudSuccessNs = 0L
         workerThread?.quitSafely()
         workerThread = null
         worker = null
@@ -398,4 +384,112 @@ class CaptureService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+}
+
+
+/**
+ * Associates Roboflow detections between asynchronous frames and predicts their
+ * positions between replies. Coordinates are normalized screen-center xywh,
+ * followed by class id and confidence (six floats per detection).
+ */
+private class DetectionTracker {
+    private data class Track(
+        var x: Float, var y: Float, var w: Float, var h: Float,
+        val classId: Int, var confidence: Float,
+        var vx: Float, var vy: Float, var lastSeenNs: Long
+    )
+
+    private val tracks = ArrayList<Track>()
+    private val maxAgeNs = 1_350_000_000L
+    private val maxPredictionSeconds = 0.35f
+    private val maxPredictionDistance = 0.12f
+
+    @Synchronized
+    fun update(detections: FloatArray, capturedAtNs: Long) {
+        val matched = HashSet<Int>()
+        var i = 0
+        while (i + 5 < detections.size) {
+            val x = detections[i]
+            val y = detections[i + 1]
+            val w = detections[i + 2]
+            val h = detections[i + 3]
+            val classId = detections[i + 4].toInt()
+            val confidence = detections[i + 5]
+            if (!x.isFinite() || !y.isFinite() || !w.isFinite() || !h.isFinite() ||
+                w <= 0f || h <= 0f) {
+                i += 6
+                continue
+            }
+
+            var bestIndex = -1
+            var bestScore = Float.MAX_VALUE
+            for (index in tracks.indices) {
+                if (index in matched) continue
+                val track = tracks[index]
+                if (track.classId != classId || capturedAtNs - track.lastSeenNs > maxAgeNs) continue
+                val elapsed = ((capturedAtNs - track.lastSeenNs).coerceAtLeast(1L) / 1e9).toFloat()
+                val predictedX = track.x + track.vx * elapsed.coerceAtMost(maxPredictionSeconds)
+                val predictedY = track.y + track.vy * elapsed.coerceAtMost(maxPredictionSeconds)
+                val dx = x - predictedX
+                val dy = y - predictedY
+                val gate = (maxOf(w, h, track.w, track.h) * 1.6f + elapsed * 0.08f).coerceIn(0.055f, 0.22f)
+                val distance = kotlin.math.sqrt(dx * dx + dy * dy)
+                val score = distance / gate
+                if (score < 1f && score < bestScore) {
+                    bestScore = score
+                    bestIndex = index
+                }
+            }
+
+            if (bestIndex >= 0) {
+                val track = tracks[bestIndex]
+                val elapsed = ((capturedAtNs - track.lastSeenNs).coerceAtLeast(1L) / 1e9)
+                    .toFloat().coerceIn(0.08f, 2f)
+                val measuredVx = ((x - track.x) / elapsed).coerceIn(-1.5f, 1.5f)
+                val measuredVy = ((y - track.y) / elapsed).coerceIn(-1.5f, 1.5f)
+                track.vx = track.vx * 0.45f + measuredVx * 0.55f
+                track.vy = track.vy * 0.45f + measuredVy * 0.55f
+                track.x = track.x * 0.25f + x * 0.75f
+                track.y = track.y * 0.25f + y * 0.75f
+                track.w = track.w * 0.35f + w * 0.65f
+                track.h = track.h * 0.35f + h * 0.65f
+                track.confidence = confidence
+                track.lastSeenNs = capturedAtNs
+                matched.add(bestIndex)
+            } else {
+                tracks.add(Track(x, y, w, h, classId, confidence, 0f, 0f, capturedAtNs))
+                matched.add(tracks.lastIndex)
+            }
+            i += 6
+        }
+        tracks.removeAll { capturedAtNs - it.lastSeenNs > maxAgeNs }
+    }
+
+    @Synchronized
+    fun snapshot(nowNs: Long): FloatArray {
+        tracks.removeAll { nowNs - it.lastSeenNs > maxAgeNs }
+        val result = ArrayList<Float>(tracks.size * 6)
+        for (track in tracks) {
+            val ageSeconds = ((nowNs - track.lastSeenNs).coerceAtLeast(0L) / 1e9)
+                .toFloat().coerceAtMost(maxPredictionSeconds)
+            var dx = track.vx * ageSeconds
+            var dy = track.vy * ageSeconds
+            val distance = kotlin.math.sqrt(dx * dx + dy * dy)
+            if (distance > maxPredictionDistance) {
+                val factor = maxPredictionDistance / distance
+                dx *= factor
+                dy *= factor
+            }
+            val x = (track.x + dx).coerceIn(0.001f, 0.999f)
+            val y = (track.y + dy).coerceIn(0.001f, 0.999f)
+            result.add(x); result.add(y); result.add(track.w); result.add(track.h)
+            result.add(track.classId.toFloat()); result.add(track.confidence)
+        }
+        return result.toFloatArray()
+    }
+
+    @Synchronized
+    fun reset() {
+        tracks.clear()
+    }
 }
