@@ -21,10 +21,13 @@ import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class CaptureService : Service() {
     companion object {
         const val ACTION_ANALYSIS = "com.dodgeai.ANALYSIS"
+        const val ACTION_HIDE_OVERLAY_FOR_CAPTURE = "com.dodgeai.HIDE_OVERLAY_FOR_CAPTURE"
+        const val ACTION_SHOW_OVERLAY_AFTER_CAPTURE = "com.dodgeai.SHOW_OVERLAY_AFTER_CAPTURE"
         const val EXTRA_PROJECTILES = "projectiles"
         const val EXTRA_THREAT = "threat"
         const val EXTRA_DODGE_X = "dodgeX"
@@ -44,9 +47,14 @@ class CaptureService : Service() {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
+    private var captureWidth = 0
+    private var captureHeight = 0
+    private var captureDensityDpi = 0
+    private var displayManager: DisplayManager? = null
     private var workerThread: HandlerThread? = null
     private var worker: Handler? = null
     private val running = AtomicBoolean(false)
+    private val captureGeneration = AtomicInteger(0)
     private var lastNs = 0L
     private var lastBroadcastNs = 0L
     private var lastVisionNs = 0L
@@ -55,8 +63,11 @@ class CaptureService : Service() {
     private val cloudInFlight = AtomicBoolean(false)
     @Volatile private var cloudReady = false
     @Volatile private var cloudDetections = FloatArray(0)
+    @Volatile private var lastCloudSuccessNs = 0L
     @Volatile private var cloudStatus = "Initialisation du workflow Roboflow…"
     private var lastCloudNs = 0L
+    @Volatile private var awaitingCleanCapture = false
+    @Volatile private var cleanCaptureCountdown = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running.get()) return START_NOT_STICKY
@@ -78,29 +89,74 @@ class CaptureService : Service() {
             override fun onStop() { stopSelf() }
         }, worker)
 
+        displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-        val width = metrics.widthPixels
-        val height = metrics.heightPixels
-        reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
-        reader?.setOnImageAvailableListener({ source ->
-            val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
-            try {
-                analyze(image)
-            } catch (_: Exception) {
-                // A bad frame must not terminate the capture service.
-            } finally {
-                image.close()
-            }
-        }, worker)
-
+        captureWidth = metrics.widthPixels
+        captureHeight = metrics.heightPixels
+        captureDensityDpi = metrics.densityDpi
+        reader = createImageReader(captureWidth, captureHeight)
         display = activeProjection.createVirtualDisplay(
-            "DodgeAI-screen", width, height, metrics.densityDpi,
+            "DodgeAI-screen", captureWidth, captureHeight, captureDensityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader?.surface, null, worker
         )
+        displayManager?.registerDisplayListener(displayListener, worker)
         running.set(true)
         return START_NOT_STICKY
+    }
+
+    private fun createImageReader(width: Int, height: Int): ImageReader {
+        return ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3).also { source ->
+            source.setOnImageAvailableListener({ available ->
+                val image = available.acquireLatestImage() ?: return@setOnImageAvailableListener
+                try {
+                    analyze(image)
+                } catch (_: Exception) {
+                    // A bad frame must not terminate the capture service.
+                } finally {
+                    image.close()
+                }
+            }, worker)
+        }
+    }
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId != android.view.Display.DEFAULT_DISPLAY) return
+            worker?.post { refreshCaptureGeometry() }
+        }
+    }
+
+    private fun refreshCaptureGeometry() {
+        if (!running.get()) return
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
+        val newWidth = metrics.widthPixels
+        val newHeight = metrics.heightPixels
+        val newDensity = metrics.densityDpi
+        if (newWidth <= 0 || newHeight <= 0) return
+        if (newWidth == captureWidth && newHeight == captureHeight && newDensity == captureDensityDpi) return
+
+        // Resize MediaProjection when the device rotates; VirtualDisplay otherwise
+        // retains the initial dimensions and produces misaligned overlay coordinates.
+        captureGeneration.incrementAndGet()
+        val replacement = createImageReader(newWidth, newHeight)
+        val previous = reader
+        reader = replacement
+        captureWidth = newWidth
+        captureHeight = newHeight
+        captureDensityDpi = newDensity
+        display?.resize(newWidth, newHeight, newDensity)
+        display?.setSurface(replacement.surface)
+        previous?.setOnImageAvailableListener(null, null)
+        previous?.close()
+        cloudReady = false
+        cloudDetections = FloatArray(0)
+        cloudStatus = "Orientation écran mise à jour : ${newWidth}×${newHeight}."
     }
 
     private fun analyze(image: Image) {
@@ -114,9 +170,28 @@ class CaptureService : Service() {
         val dt = if (lastNs == 0L) 1f / 30f
             else ((now - lastNs) / 1e9).toFloat().coerceIn(0.005f, 0.12f)
         lastNs = now
-        if (now - lastCloudNs >= 900_000_000L) {
+        if (awaitingCleanCapture) {
+            if (cleanCaptureCountdown > 0) {
+                cleanCaptureCountdown--
+            } else {
+                // The overlay has been hidden for three frames. Use a clean game
+                // frame so Roboflow never learns from its own drawn rectangles.
+                awaitingCleanCapture = false
+                scheduleRoboflow(bytes, image.width, image.height, plane.rowStride, plane.pixelStride)
+                sendBroadcast(Intent(ACTION_SHOW_OVERLAY_AFTER_CAPTURE).setPackage(packageName))
+            }
+        } else if (now - lastCloudNs >= 900_000_000L && !cloudInFlight.get()) {
             lastCloudNs = now
-            scheduleRoboflow(bytes, image.width, image.height, plane.rowStride, plane.pixelStride)
+            val keyConfigured = getSharedPreferences("dodgeai_private", MODE_PRIVATE)
+                .getString("roboflow_key", "").orEmpty().isNotBlank()
+            if (keyConfigured) {
+                awaitingCleanCapture = true
+                cleanCaptureCountdown = 3
+                sendBroadcast(Intent(ACTION_HIDE_OVERLAY_FOR_CAPTURE).setPackage(packageName))
+            } else {
+                cloudReady = false
+                cloudStatus = "Clé API Roboflow manquante : ouvre Configurer la clé API."
+            }
         }
         val result = NativeEngine.processRgba(
             bytes, image.width, image.height, plane.rowStride,
@@ -146,6 +221,13 @@ class CaptureService : Service() {
             }.toFloatArray()
             bitmap.recycle()
         }
+        // Never keep drawing an old cloud result over a moving game scene.
+        // Expire cloud boxes after 1.8 s; the API is asynchronous and may lag.
+        if (cloudReady && now - lastCloudSuccessNs > 1_800_000_000L) {
+            cloudReady = false
+            cloudDetections = FloatArray(0)
+            cloudStatus = "Détection expirée : attente d'une nouvelle réponse Roboflow."
+        }
         val cloudActive = cloudReady
         detections = if (cloudActive) cloudDetections else lastDetections
         if (now - lastBroadcastNs >= 100_000_000L) {
@@ -169,6 +251,7 @@ class CaptureService : Service() {
 
 
     private fun scheduleRoboflow(bytes: ByteArray, width: Int, height: Int, rowStride: Int, pixelStride: Int) {
+        val requestGeneration = captureGeneration.get()
         val key = getSharedPreferences("dodgeai_private", MODE_PRIVATE).getString("roboflow_key", "").orEmpty()
         if (key.isBlank()) {
             cloudReady = false
@@ -205,6 +288,7 @@ class CaptureService : Service() {
             Thread {
                 try {
                     val raw = RoboflowWorkflowClient.detect(requestBitmap, key)
+                    if (!running.get() || requestGeneration != captureGeneration.get()) return@Thread
                     val normalized = FloatArray(raw.size)
                     var i = 0
                     while (i + 5 < raw.size) {
@@ -218,15 +302,35 @@ class CaptureService : Service() {
                         normalized[i + 5] = raw[i + 5]
                         i += 6
                     }
-                    cloudDetections = normalized
+                    // Validate every normalized rectangle before publishing it.
+                    val valid = ArrayList<Float>(normalized.size)
+                    var j = 0
+                    while (j + 5 < normalized.size) {
+                        val x = normalized[j]
+                        val y = normalized[j + 1]
+                        val w = normalized[j + 2]
+                        val h = normalized[j + 3]
+                        if (x.isFinite() && y.isFinite() && w.isFinite() && h.isFinite() &&
+                            x in 0f..1f && y in 0f..1f && w in 0.001f..1f && h in 0.001f..1f &&
+                            x - w / 2f >= -0.02f && y - h / 2f >= -0.02f &&
+                            x + w / 2f <= 1.02f && y + h / 2f <= 1.02f) {
+                            for (k in 0..5) valid.add(normalized[j + k])
+                        }
+                        j += 6
+                    }
+                    if (!running.get() || requestGeneration != captureGeneration.get()) return@Thread
+                    cloudDetections = valid.toFloatArray()
+                    lastCloudSuccessNs = System.nanoTime()
                     cloudReady = true
-                    cloudStatus = if (normalized.isEmpty()) "Roboflow connecté : aucune cible dans cette image." else "Roboflow connecté : ${normalized.size / 6} objet(s) détecté(s)."
+                    cloudStatus = if (valid.isEmpty()) "Roboflow connecté : aucune cible dans cette image." else "Roboflow connecté : ${valid.size / 6} objet(s) détecté(s)."
                 } catch (e: Exception) {
-                    cloudReady = false
-                    cloudDetections = FloatArray(0)
+                    if (requestGeneration == captureGeneration.get() && running.get()) {
+                        cloudReady = false
+                        cloudDetections = FloatArray(0)
                     val detail = (e.message ?: e.javaClass.simpleName)
                         .replace(Regex("(?i)(bearer\\s+)[^\\s]+"), "$1[masqué]").take(150)
-                    cloudStatus = "Erreur Roboflow : $detail"
+                        cloudStatus = "Erreur Roboflow : $detail"
+                    }
                 } finally {
                     requestBitmap.recycle()
                     cloudInFlight.set(false)
@@ -269,6 +373,10 @@ class CaptureService : Service() {
 
     override fun onDestroy() {
         running.set(false)
+        awaitingCleanCapture = false
+        sendBroadcast(Intent(ACTION_SHOW_OVERLAY_AFTER_CAPTURE).setPackage(packageName))
+        displayManager?.unregisterDisplayListener(displayListener)
+        displayManager = null
         reader?.setOnImageAvailableListener(null, null)
         display?.release()
         reader?.close()
@@ -279,9 +387,13 @@ class CaptureService : Service() {
         lastDetections = FloatArray(0)
         cloudDetections = FloatArray(0)
         cloudReady = false
+        lastCloudSuccessNs = 0L
         workerThread?.quitSafely()
         workerThread = null
         worker = null
+        captureWidth = 0
+        captureHeight = 0
+        captureDensityDpi = 0
         super.onDestroy()
     }
 

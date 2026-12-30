@@ -1,5 +1,6 @@
 package com.dodgeai
 
+import androidx.core.content.ContextCompat
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -24,7 +25,6 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import kotlin.math.sqrt
 
 /**
  * Overlay v0.6 preview.
@@ -59,7 +59,21 @@ class FloatingOverlayService : Service() {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != CaptureService.ACTION_ANALYSIS) return
+            when (intent?.action) {
+                CaptureService.ACTION_HIDE_OVERLAY_FOR_CAPTURE -> {
+                    hitboxView?.visibility = View.INVISIBLE
+                    menuView?.visibility = View.INVISIBLE
+                    return
+                }
+                CaptureService.ACTION_SHOW_OVERLAY_AFTER_CAPTURE -> {
+                    hitboxView?.visibility = View.VISIBLE
+                    menuView?.visibility = View.VISIBLE
+                    hitboxView?.invalidate()
+                    return
+                }
+                CaptureService.ACTION_ANALYSIS -> Unit
+                else -> return
+            }
             tracks = intent.getFloatArrayExtra(CaptureService.EXTRA_PLAYERS) ?: FloatArray(0)
             detections = intent.getFloatArrayExtra(CaptureService.EXTRA_DETECTIONS) ?: FloatArray(0)
             visionReady = intent.getBooleanExtra(CaptureService.EXTRA_VISION_READY, false)
@@ -122,20 +136,19 @@ class FloatingOverlayService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
+        // Do not set FLAG_SECURE on this full-screen transparent layer: Android
+        // can redact the entire window to black in MediaProjection frames.
+        // Both overlay windows are hidden briefly before each Roboflow capture.
         wm.addView(hitboxView, layerParams)
         buildMenu()
-        val filter = IntentFilter(CaptureService.ACTION_ANALYSIS)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(receiver, filter)
+        val filter = IntentFilter(CaptureService.ACTION_ANALYSIS).apply {
+            addAction(CaptureService.ACTION_HIDE_OVERLAY_FOR_CAPTURE)
+            addAction(CaptureService.ACTION_SHOW_OVERLAY_AFTER_CAPTURE)
         }
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         initialized = true
     }
 
@@ -164,7 +177,7 @@ class FloatingOverlayService : Service() {
             setBackgroundColor(Color.argb(242, 18, 24, 36))
         }
         val title = TextView(this).apply {
-            text = "DODGEAI  •  V0.9"
+            text = "DODGEAI  •  VERSION DE TEST"
             setTextColor(Color.WHITE)
             textSize = 15f
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -182,12 +195,9 @@ class FloatingOverlayService : Service() {
             setPadding(0, 5, 0, 2)
         }
         val legend = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        addLegendRow(legend, Color.rgb(50, 220, 110), "Joueur identifié")
-        addLegendRow(legend, Color.rgb(255, 75, 75), "Ennemis identifiés")
-        addLegendRow(legend, Color.rgb(65, 155, 255), "Alliés identifiés")
-        addLegendRow(legend, Color.rgb(255, 210, 45), "Projectiles ennemis identifiés")
-        addLegendRow(legend, Color.rgb(190, 200, 215), "Brawler (équipe inconnue)")
-        addLegendRow(legend, Color.rgb(190, 200, 215), "Projectile (propriétaire inconnu)")
+        addLegendRow(legend, Color.rgb(190, 200, 215), "Brawler détecté — équipe inconnue")
+        addLegendRow(legend, Color.rgb(190, 200, 215), "Projectile détecté — propriétaire inconnu")
+        addLegendRow(legend, Color.LTGRAY, "Autre objet — classe inconnue")
 
         warningView = TextView(this).apply {
             text = "Chargement du modèle IA…"
@@ -229,7 +239,7 @@ class FloatingOverlayService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -261,6 +271,8 @@ class FloatingOverlayService : Service() {
                 return false
             }
         })
+        // The menu is hidden briefly with the hitboxes when a clean frame is captured.
+        // Avoid FLAG_SECURE here too, which would leave a black patch in MediaProjection.
         wm.addView(panel, menuParams)
     }
 
@@ -282,16 +294,25 @@ class FloatingOverlayService : Service() {
             if (!hitboxesEnabled || width <= 0 || height <= 0) return
             if (visionReady) {
                 val values = detections
+                // MediaProjection coordinates start at the physical display origin.
+                // Convert them to this overlay View's actual on-screen origin instead
+                // of assuming the View itself starts at (0,0) and fills the display.
+                val viewOrigin = IntArray(2)
+                getLocationOnScreen(viewOrigin)
                 var i = 0
                 while (i + 5 < values.size) {
                     val sourceW = captureWidth.takeIf { it > 0 }?.toFloat() ?: width.toFloat()
                     val sourceH = captureHeight.takeIf { it > 0 }?.toFloat() ?: height.toFloat()
-                    val sx = width.toFloat() / sourceW
-                    val sy = height.toFloat() / sourceH
-                    val cx = values[i] * sourceW * sx
-                    val cy = values[i + 1] * sourceH * sy
-                    val halfW = (values[i + 2] * sourceW * sx * 0.5f).coerceAtLeast(5f)
-                    val halfH = (values[i + 3] * sourceH * sy * 0.5f).coerceAtLeast(5f)
+                    // The OPPO A53s panel is 720x1600 (20:9), but Android may
+                    // expose a different capture or overlay size after system bars,
+                    // display scaling, rotation, or compatibility-mode changes.
+                    // Map capture pixels into this View's actual local dimensions.
+                    val scaleX = width.toFloat() / sourceW
+                    val scaleY = height.toFloat() / sourceH
+                    val cx = (values[i] * sourceW - viewOrigin[0]) * scaleX
+                    val cy = (values[i + 1] * sourceH - viewOrigin[1]) * scaleY
+                    val halfW = (values[i + 2] * sourceW * 0.5f * scaleX).coerceAtLeast(5f)
+                    val halfH = (values[i + 3] * sourceH * 0.5f * scaleY).coerceAtLeast(5f)
                     val classId = values[i + 4].toInt()
                     val confidence = values[i + 5]
                     boxPaint.color = when (classId) {
@@ -315,25 +336,12 @@ class FloatingOverlayService : Service() {
                         6 -> "PROJECTILE"
                         else -> "OBJET"
                     }
-                    canvas.drawText("$label ${(confidence * 100).toInt()}%", box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
+                    val displayLabel = if (confidence >= 0f) "$label ${(confidence * 100).toInt()}%" else label
+                    canvas.drawText(displayLabel, box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
                     i += 6
                 }
             } else {
-                // Honest fallback: show motion regions as neutral grey, never as identified characters.
-                val values = tracks
-                boxPaint.color = Color.rgb(170, 180, 195)
-                textPaint.color = Color.rgb(205, 215, 225)
-                var i = 0
-                while (i + 5 < values.size) {
-                    val left = values[i] * width
-                    val top = values[i + 1] * height
-                    val boxW = (values[i + 2] * width).coerceAtLeast(5f)
-                    val boxH = (values[i + 3] * height).coerceAtLeast(5f)
-                    val box = RectF(left - boxW / 2f, top - boxH / 2f, left + boxW / 2f, top + boxH / 2f)
-                    canvas.drawRoundRect(box, 7f, 7f, boxPaint)
-                    canvas.drawText("MOUVEMENT", box.left, (box.top - 7f).coerceAtLeast(22f), textPaint)
-                    i += TRACK_SIZE
-                }
+                // Generic motion blobs are not object detections; never draw them as hitboxes.
             }
         }
     }
