@@ -167,10 +167,13 @@ class CaptureService : Service() {
         val dt = if (lastNs == 0L) 1f / 30f
             else ((now - lastNs) / 1e9).toFloat().coerceIn(0.005f, 0.12f)
         lastNs = now
-        // Analyse en continu du flux MediaProjection. L'overlay reste visible :
-        // on ne le masque plus à chaque requête, ce qui supprimait les hitboxes
-        // par intermittence pendant le jeu.
-        if (now - lastCloudNs >= 900_000_000L && !cloudInFlight.get()) {
+        // Le modèle local est prioritaire : dès que l'asset TFLite est présent,
+        // aucune requête cloud n'est envoyée pendant la partie.
+        val detector = visionDetector
+        val localModelReady = detector?.isReady == true
+        // Roboflow ne sert que de solution de secours tant que le modèle local
+        // n'est pas installé. L'overlay reste visible pendant les captures.
+        if (!localModelReady && now - lastCloudNs >= 900_000_000L && !cloudInFlight.get()) {
             lastCloudNs = now
             val keyConfigured = getSharedPreferences("dodgeai_private", MODE_PRIVATE)
                 .getString("roboflow_key", "").orEmpty().isNotBlank()
@@ -186,8 +189,7 @@ class CaptureService : Service() {
             -1f, -1f, 0f, 0f, dt
         )
         var detections = FloatArray(0)
-        val detector = visionDetector
-        if (detector?.isReady == true && now - lastVisionNs >= 180_000_000L) {
+        if (localModelReady && now - lastVisionNs >= 180_000_000L) {
             lastVisionNs = now
             val pixels = IntArray(image.width * image.height)
             val pixelStride = plane.pixelStride
@@ -212,8 +214,11 @@ class CaptureService : Service() {
         // Recompute tracked boxes on every captured frame (about 30-60 fps):
         // match identities, smooth movement and briefly predict between cloud replies.
         val trackedDetections = detectionTracker.snapshot(now)
-        detections = if (trackedDetections.isNotEmpty()) trackedDetections else lastDetections
         val cloudActive = trackedDetections.isNotEmpty()
+        // Ne jamais laisser une réponse cloud lente remplacer les boîtes du
+        // modèle embarqué. En mode local, le dernier résultat TFLite reste affiché
+        // jusqu'à la prochaine inférence locale.
+        detections = if (localModelReady) lastDetections else if (cloudActive) trackedDetections else lastDetections
         cloudReady = cloudActive
         if (now - lastBroadcastNs >= 100_000_000L) {
             lastBroadcastNs = now
@@ -223,13 +228,13 @@ class CaptureService : Service() {
                 putExtra(EXTRA_PROJECTILES, count)
                 putExtra(EXTRA_THREAT, 0f)
                 putExtra(EXTRA_PLAYER_FOUND, false)
-                putExtra(EXTRA_OCR_TEXT, if (cloudActive) "Workflow Roboflow actif" else if (detector?.isReady == true) "Modèle TFLite actif" else "Roboflow/TFLite indisponible — suivi mouvement")
+                putExtra(EXTRA_OCR_TEXT, if (localModelReady) "Détection TFLite locale active" else if (cloudActive) "Workflow Roboflow actif (secours)" else "Modèle local absent — attente Roboflow")
                 putExtra(EXTRA_PLAYERS, packed)
                 putExtra(EXTRA_DETECTIONS, detections)
-                putExtra(EXTRA_VISION_READY, cloudActive || detector?.isReady == true)
+                putExtra(EXTRA_VISION_READY, localModelReady || cloudActive)
                 putExtra(EXTRA_CAPTURE_WIDTH, image.width)
                 putExtra(EXTRA_CAPTURE_HEIGHT, image.height)
-                putExtra(EXTRA_CLOUD_STATUS, cloudStatus)
+                putExtra(EXTRA_CLOUD_STATUS, if (localModelReady) "Mode local : aucune attente réseau pendant la partie." else cloudStatus)
             })
         }
     }
