@@ -7,18 +7,18 @@ Projet Android Studio (Kotlin + C++17), base de travail pour OPPO A53s / Android
 - Service au premier plan pour capturer l'écran avec consentement.
 - Détection expérimentale de petits objets colorés par composantes connexes.
 - Association temporelle simple des détections pour estimer leur vitesse.
-- Prédiction de proximité et calcul d'un vecteur d'esquive si la position du joueur est fournie.
+- Suivi temporel rudimentaire des objets colorés et calcul d'un vecteur d'esquive prédictif à 48 directions, avec marge de sécurité, horizon temporel et continuité directionnelle.
 - Le moteur ne choisit pas de cible et n'essaie pas de diriger le joueur vers un ennemi.
 
 ## Ce qui n'est PAS encore opérationnel
 - Ce projet n'est pas un APK prêt à installer et n'a pas été compilé/testé sur l'OPPO.
-- La position du joueur est encore `-1,-1` : il faut calibrer sa détection avant que le calcul de risque soit actif.
+- Une calibration manuelle X/Y en pourcentage de l'écran alimente maintenant le planificateur. Elle représente un point fixe : le suivi automatique du brawler en mouvement reste à implémenter.
 - Les seuils de couleur sont génériques et doivent être calibrés sur une capture réelle du jeu.
 - La mémoire des attaques est actuellement une association de trajectoires, pas encore un apprentissage fiable des profils de chaque ennemi.
 - Aucun geste tactile n'est envoyé au jeu. Le mélange joystick manuel + correction automatique n'est pas implémenté.
 - Le C++ calcule une direction d'esquive, mais l'interface Android ne l'applique pas.
 
-## Construire
+## Calibration actuelle\nDans l'application, renseigner X et Y (0–100 %) correspondant à la position habituelle du brawler dans l'image capturée. La calibration est enregistrée localement. Elle doit être vérifiée en jeu : si la caméra ou la zone de jeu se décale, les coordonnées fixes ne suivent pas le personnage. Le détecteur colorimétrique est expérimental et peut confondre projectiles, effets et décor.\n\n## Construire
 1. Ouvrir ce dossier dans Android Studio récent.
 2. Installer Android SDK 35 et NDK/CMake depuis SDK Manager.
 3. Synchroniser Gradle puis compiler `app`.
