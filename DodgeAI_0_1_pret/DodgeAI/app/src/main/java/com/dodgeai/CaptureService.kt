@@ -65,7 +65,8 @@ class CaptureService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader?.surface, null, null
         )
         running.set(true)
-        overlay?.setStatus("IA activée • analyse en cours")
+        getSharedPreferences("dodgeai_calibration", MODE_PRIVATE).edit().putBoolean("tracking_enabled", true).apply()
+        overlay?.setStatus("SUIVI ACTIVÉ • analyse en cours")
         createNotification("IA activée • analyse de l’écran en cours")
         return START_NOT_STICKY
     }
@@ -148,6 +149,7 @@ class CaptureService : Service() {
 
     override fun onDestroy() {
         running.set(false)
+        getSharedPreferences("dodgeai_calibration", MODE_PRIVATE).edit().putBoolean("tracking_enabled", false).apply()
         try { overlay?.let { windowManager?.removeView(it) } } catch (_: Exception) {}
         overlay = null
         display?.release()
