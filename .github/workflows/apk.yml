@@ -1,23 +1,50 @@
 name: APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
-      - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.10.2' }
-      - name: Compiler
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Export trained YOLO model for Android
         run: |
-          for z in *.zip; do if [ -f "$z" ]; then unzip -oq "$z"; fi; done
+          python -m pip install --upgrade pip
+          python -m pip install ultralytics
+          mkdir -p model-export
+          curl -fL --retry 3 "https://raw.githubusercontent.com/loanrafleuvz-cyber/gameplay/main/best.pt" -o model-export/best.pt
+          python - <<'PY'
+          from ultralytics import YOLO
+          model = YOLO("model-export/best.pt")
+          print("CLASSES:", model.names)
+          path = model.export(format="tflite", imgsz=640, int8=False)
+          print("TFLITE:", path)
+          import shutil, os
+          dest = "DodgeAI_0_1_pret/DodgeAI/app/src/main/assets/dodgeai.tflite"
+          os.makedirs(os.path.dirname(dest), exist_ok=True)
+          shutil.copy2(path, dest)
+          print("COPIED:", dest, os.path.getsize(dest))
+          PY
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Compile APK with the trained model
+        run: |
           f=$(find . -name settings.gradle.kts | head -n 1)
-          if [ -z "$f" ]; then echo "PROJET ABSENT. Fichiers presents :"; find . -not -path './.git*'; exit 1; fi
+          if [ -z "$f" ]; then echo "PROJET ABSENT"; find . -not -path './.git*'; exit 1; fi
           cd "$(dirname "$f")"
+          test -s app/src/main/assets/dodgeai.tflite
           gradle :app:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: DodgeAI-apk
+          name: DodgeAI-apk-with-YOLO
           path: '**/app/build/outputs/apk/debug/app-debug.apk'
           if-no-files-found: error
+          retention-days: 30
