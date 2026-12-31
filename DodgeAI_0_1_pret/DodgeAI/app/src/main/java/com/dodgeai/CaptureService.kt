@@ -39,6 +39,7 @@ class CaptureService : Service() {
     private var playerX = 0.5f
     private var playerY = 0.5f
     private var frameCount = 0L
+    private var overlayError = "cause inconnue"
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createNotification("Démarrage du service…")
@@ -50,9 +51,6 @@ class CaptureService : Service() {
         }
         playerX = intent.getFloatExtra("playerX", 0.5f).coerceIn(0f, 1f)
         playerY = intent.getFloatExtra("playerY", 0.5f).coerceIn(0f, 1f)
-        worker = HandlerThread("DodgeAI-Inference").also { it.start() }
-        workerHandler = Handler(worker!!.looper)
-
         try {
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
@@ -61,7 +59,14 @@ class CaptureService : Service() {
             val height = metrics.heightPixels
             val overlayOk = showOverlay(width, height)
             overlay?.setStatus(if (overlayOk) "Initialisation du modèle…" else "ERREUR : autorise l’affichage par-dessus les applis")
-            if (!overlayOk) Log.e(TAG, "Overlay permission missing or addView failed")
+            if (!overlayOk) {
+                val reason = "Fenêtre flottante impossible : " + overlayError
+                Log.e(TAG, reason)
+                fail(reason)
+                return START_NOT_STICKY
+            }
+            worker = HandlerThread("DodgeAI-Inference").also { it.start() }
+            workerHandler = Handler(worker!!.looper)
 
             // Create the overlay before loading the model so initialization failures remain visible.
             detector = TfliteDetector(this)
@@ -110,7 +115,10 @@ class CaptureService : Service() {
     }
 
     private fun showOverlay(width: Int, height: Int): Boolean {
-        if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) return false
+        if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) {
+            overlayError = "autorisation Android Afficher par-dessus les autres applications refusée"
+            return false
+        }
         return try {
             windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
             val view = DodgeOverlayView(this, width, height)
@@ -129,6 +137,7 @@ class CaptureService : Service() {
             true
         } catch (e: Exception) {
             Log.e(TAG, "Overlay addView failed", e)
+            overlayError = e.javaClass.simpleName + ": " + (e.message ?: "addView refusé")
             overlay = null
             false
         }
