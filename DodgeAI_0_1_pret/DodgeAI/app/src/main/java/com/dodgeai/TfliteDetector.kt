@@ -7,10 +7,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import org.tensorflow.lite.Interpreter
 import java.io.Closeable
-import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.channels.FileChannel
 import kotlin.math.max
 import kotlin.math.min
 
@@ -38,8 +36,13 @@ class TfliteDetector(context: Context) : Closeable {
     private val outputBuffer: ByteBuffer
 
     init {
-        val fd = context.assets.openFd("dodgeai.tflite")
-        val model = FileInputStream(fd.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength)
+        // Read the model as a stream: openFd() fails when Android packages the
+        // .tflite asset compressed inside the APK.
+        val modelBytes = context.assets.open("dodgeai.tflite").use { it.readBytes() }
+        require(modelBytes.isNotEmpty()) { "Le fichier dodgeai.tflite est vide" }
+        val model = ByteBuffer.allocateDirect(modelBytes.size).order(ByteOrder.nativeOrder())
+        model.put(modelBytes)
+        model.rewind()
         interpreter = Interpreter(model, Interpreter.Options().setNumThreads(2))
         val input = interpreter.getInputTensor(0)
         require(input.dataType().toString() == "FLOAT32") { "Le modèle doit avoir une entrée FLOAT32" }
