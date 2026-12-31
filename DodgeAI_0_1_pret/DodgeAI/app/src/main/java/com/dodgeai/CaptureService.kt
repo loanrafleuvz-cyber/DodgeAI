@@ -25,7 +25,7 @@ import android.view.WindowManager
 import java.util.concurrent.atomic.AtomicBoolean
 
 class CaptureService : Service() {
-    companion object { private const val TAG = "DodgeAI-Capture" }
+    companion object { private const val TAG = "DodgeAI-Capture" } // Runtime diagnostics enabled
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
