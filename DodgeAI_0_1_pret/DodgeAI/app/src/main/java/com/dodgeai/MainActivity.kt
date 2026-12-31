@@ -42,26 +42,27 @@ class MainActivity : AppCompatActivity() {
             "Détection automatique du joueur par le modèle YOLO. Aucune coordonnée à saisir.",
             14f, 0xFFB8C7E5.toInt()
         ).apply { setPadding(0, 0, 0, 24) })
-        root.addView(Button(this).apply {
-            text = "ACTIVER LE SUIVI"
-            setOnClickListener {
-                if (!Settings.canDrawOverlays(this@MainActivity)) {
-                    status.text = "Autorise l’affichage par-dessus les applications, puis reviens ici."
-                    startActivityForResult(
-                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")),
-                        overlayCode
-                    )
-                } else requestCapture()
-            }
-        })
-        root.addView(Button(this).apply {
-            text = "DÉSACTIVER LE SUIVI"
-            setOnClickListener {
-                stopService(Intent(this@MainActivity, CaptureService::class.java))
-                prefs.edit().putBoolean("tracking_enabled", false).apply()
-                status.text = "SUIVI : DÉSACTIVÉ — analyse arrêtée."
-            }
-        })
+        val enableButton = Button(this)
+        enableButton.setText("ACTIVER LE SUIVI")
+        enableButton.setOnClickListener {
+            if (!Settings.canDrawOverlays(this@MainActivity)) {
+                status.text = "Autorise l’affichage par-dessus les applications, puis reviens ici."
+                startActivityForResult(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")),
+                    overlayCode
+                )
+            } else requestCapture()
+        }
+        root.addView(enableButton)
+
+        val disableButton = Button(this)
+        disableButton.setText("DÉSACTIVER LE SUIVI")
+        disableButton.setOnClickListener {
+            stopService(Intent(this@MainActivity, CaptureService::class.java))
+            prefs.edit().putBoolean("tracking_enabled", false).apply()
+            status.text = "SUIVI : DÉSACTIVÉ — analyse arrêtée."
+        }
+        root.addView(disableButton)
         root.addView(label(
             "Le joueur est repéré automatiquement dans chaque capture. Si la détection manque une image, sa dernière position détectée est conservée. L’overlay affiche les objets suivis, le risque et la direction conseillée.",
             12f, Color.LTGRAY
