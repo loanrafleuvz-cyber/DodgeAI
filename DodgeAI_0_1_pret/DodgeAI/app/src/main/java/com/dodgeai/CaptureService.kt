@@ -169,6 +169,17 @@ class CaptureService : Service() {
             val player = detections.filter { it.classId == TfliteDetector.PLAYER }.maxByOrNull { it.confidence }
             if (player != null) { playerX = player.centerX; playerY = player.centerY }
             val projectiles = detections.filter { it.classId == TfliteDetector.PROJECTILE }
+            val boxes = FloatArray(detections.size * 6)
+            for (i in detections.indices) {
+                val d = detections[i]
+                val p = i * 6
+                boxes[p] = d.classId.toFloat()
+                boxes[p + 1] = d.left
+                boxes[p + 2] = d.top
+                boxes[p + 3] = d.right
+                boxes[p + 4] = d.bottom
+                boxes[p + 5] = d.confidence
+            }
             val centers = FloatArray(projectiles.size * 2)
             for (i in projectiles.indices) {
                 centers[i * 2] = projectiles[i].centerX
@@ -184,10 +195,15 @@ class CaptureService : Service() {
             frameCount++
             overlay?.update(
                 advice.getOrElse(0) { 0f }, advice.getOrElse(1) { 0f }, risk, count,
-                player != null, playerX, playerY, projectiles.size
+                player != null, playerX, playerY, projectiles.size, boxes
             )
             if (frameCount == 1L || frameCount % 60L == 0L) {
-                val msg = "Frames " + frameCount + " • joueur " + (if (player != null) "oui" else "non") + " • tirs " + projectiles.size
+                val msg = "Frames " + frameCount +
+                    " • detections " + detections.size +
+                    " • J:" + detections.count { it.classId == TfliteDetector.PLAYER } +
+                    " A:" + detections.count { it.classId == TfliteDetector.TEAMMATE } +
+                    " E:" + detections.count { it.classId == TfliteDetector.ENEMY } +
+                    " T:" + projectiles.size
                 Log.i(TAG, msg)
                 createNotification(msg)
             }
