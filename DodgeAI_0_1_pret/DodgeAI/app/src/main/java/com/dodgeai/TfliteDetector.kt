@@ -101,7 +101,7 @@ class TfliteDetector(context: Context) : Closeable {
                 val score = at(i, 4 + id)
                 if (score > bestScore) { bestScore = score; bestId = id }
             }
-            if (bestScore < 0.30f || bestId < 0) continue
+            if (bestScore < 0.18f || bestId < 0) continue
             // Ultralytics raw detection output is center-x, center-y, width, height in 640px.
             val left = ((cx - bw * 0.5f - padX) / rw).coerceIn(0f, 1f)
             val top = ((cy - bh * 0.5f - padY) / rh).coerceIn(0f, 1f)
