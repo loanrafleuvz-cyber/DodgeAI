@@ -231,6 +231,78 @@ Java_com_dodgeai_NativeEngine_processRgba(JNIEnv* env, jobject,
     return arr;
 }
 
+
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_dodgeai_NativeEngine_processDetections(JNIEnv* env, jobject,
+    jfloatArray centersArray, jfloat playerX, jfloat playerY, jfloat dt) {
+    jfloat out[4] = {0, 0, 0, 0};
+    if (!centersArray || playerX < 0 || playerX > 1 || playerY < 0 || playerY > 1) {
+        jfloatArray arr = env->NewFloatArray(4); env->SetFloatArrayRegion(arr,0,4,out); return arr;
+    }
+    const jsize n = env->GetArrayLength(centersArray);
+    if (n % 2 != 0) { jfloatArray arr = env->NewFloatArray(4); env->SetFloatArrayRegion(arr,0,4,out); return arr; }
+    jfloat* data = env->GetFloatArrayElements(centersArray, nullptr);
+    if (!data) { jfloatArray arr = env->NewFloatArray(4); env->SetFloatArrayRegion(arr,0,4,out); return arr; }
+    std::vector<Blob> blobs;
+    for (jsize i=0; i<n; i+=2) {
+        if (std::isfinite(data[i]) && std::isfinite(data[i+1]) &&
+            data[i] >= 0 && data[i] <= 1 && data[i+1] >= 0 && data[i+1] <= 1)
+            blobs.push_back({data[i], data[i+1], 1.0f});
+    }
+    env->ReleaseFloatArrayElements(centersArray, data, JNI_ABORT);
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        const float frameDt = clampf(dt, 0.005f, 0.12f);
+        plannerTime += frameDt;
+        std::vector<bool> used(blobs.size(), false);
+        for (auto& t : tracks) {
+            int best = -1;
+            float bestD = 0.045f + std::min(0.035f, std::sqrt(t.vx*t.vx+t.vy*t.vy)*frameDt);
+            for (size_t i=0; i<blobs.size(); ++i) {
+                if (used[i]) continue;
+                float dx=blobs[i].x-(t.x+t.vx*frameDt), dy=blobs[i].y-(t.y+t.vy*frameDt);
+                float d=std::sqrt(dx*dx+dy*dy);
+                if (d<bestD) { bestD=d; best=static_cast<int>(i); }
+            }
+            if (best>=0) {
+                float vx=(blobs[best].x-t.x)/frameDt, vy=(blobs[best].y-t.y)/frameDt;
+                t.vx=0.60f*t.vx+0.40f*vx; t.vy=0.60f*t.vy+0.40f*vy;
+                t.x=blobs[best].x; t.y=blobs[best].y; t.age=std::min(t.age+1,100); used[best]=true;
+            } else { t.x+=t.vx*frameDt; t.y+=t.vy*frameDt; --t.age; }
+        }
+        for (size_t i=0; i<blobs.size(); ++i) if (!used[i]) tracks.push_back({blobs[i].x,blobs[i].y,0,0,1});
+        tracks.erase(std::remove_if(tracks.begin(),tracks.end(),[](const Track& t) {
+            return t.age<0 || t.age>100 || t.x<-.1f || t.x>1.1f || t.y<-.1f || t.y>1.1f;
+        }),tracks.end());
+        constexpr int directions=48; constexpr float horizon=.72f, speed=.72f, margin=.035f;
+        const float stationary=pathDanger(tracks,playerX,playerY,0,0,horizon);
+        out[2]=clampf(stationary/3.0f,0,1); out[3]=static_cast<float>(tracks.size());
+        if (stationary>.10f) {
+            lastDangerTime=plannerTime; float bestScore=1.0e30f,bx=0,by=0; int best=-1; float scores[directions];
+            for(int i=0;i<directions;++i) {
+                float a=6.28318530718f*i/directions, dx=std::cos(a),dy=std::sin(a);
+                float score=pathDanger(tracks,playerX,playerY,dx*speed,dy*speed,horizon);
+                for(int p=1;p<=3;++p) {
+                    float x=playerX+dx*speed*.25f*p,y=playerY+dy*speed*.25f*p;
+                    if(x<margin||x>1-margin||y<margin||y>1-margin) score+=1.2f*(4-p);
+                }
+                if(previousDirection>=0) score-=.08f*(dx*previousDodgeX+dy*previousDodgeY);
+                scores[i]=score; if(score<bestScore){bestScore=score;bx=dx;by=dy;best=i;}
+            }
+            if(previousDirection>=0 && plannerTime<holdUntil && scores[previousDirection]<=bestScore+.08f) {
+                best=previousDirection; float a=6.28318530718f*best/directions; bx=std::cos(a); by=std::sin(a);
+            } else holdUntil=plannerTime+.14f;
+            if(best>=0 && bestScore<stationary) {
+                out[0]=bx;out[1]=by;previousDodgeX=bx;previousDodgeY=by;previousDirection=best;
+            }
+        } else if(plannerTime-lastDangerTime>.12f) {
+            previousDodgeX*=.65f;previousDodgeY*=.65f;previousDirection=-1;
+            if(std::sqrt(previousDodgeX*previousDodgeX+previousDodgeY*previousDodgeY)<.08f) previousDodgeX=previousDodgeY=0;
+        }
+    }
+    jfloatArray arr=env->NewFloatArray(4); env->SetFloatArrayRegion(arr,0,4,out); return arr;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_dodgeai_NativeEngine_reset(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> guard(lock);
