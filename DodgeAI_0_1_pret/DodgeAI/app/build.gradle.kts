@@ -24,4 +24,6 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    // On-device TensorFlow Lite object detection (Android 10+).
+    implementation("org.tensorflow:tensorflow-lite-task-vision:0.4.4")
 }
