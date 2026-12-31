@@ -138,14 +138,23 @@ class CaptureService : Service() {
         if (!running.get()) return
         val plane = image.planes[0]
         val buffer = plane.buffer
-        buffer.rewind()
         val pixelStride = plane.pixelStride
-        val rowPadding = (plane.rowStride - pixelStride * image.width) / pixelStride
-        val paddedWidth = image.width + rowPadding
-        val padded = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
-        padded.copyPixelsFromBuffer(buffer)
-        val bitmap = if (paddedWidth == image.width) padded
-            else Bitmap.createBitmap(padded, 0, 0, image.width, image.height).also { padded.recycle() }
+        val rowStride = plane.rowStride
+        // Read using the plane's actual strides. This avoids copyPixelsFromBuffer()
+        // failing on devices whose final row omits trailing padding bytes.
+        val pixels = IntArray(image.width * image.height)
+        for (y in 0 until image.height) {
+            val rowStart = y * rowStride
+            for (x in 0 until image.width) {
+                val p = rowStart + x * pixelStride
+                val r = buffer.get(p).toInt() and 0xff
+                val g = buffer.get(p + 1).toInt() and 0xff
+                val b = buffer.get(p + 2).toInt() and 0xff
+                val a = buffer.get(p + 3).toInt() and 0xff
+                pixels[y * image.width + x] = android.graphics.Color.argb(a, r, g, b)
+            }
+        }
+        val bitmap = Bitmap.createBitmap(pixels, image.width, image.height, Bitmap.Config.ARGB_8888)
         try {
             val detections = detector?.detect(bitmap) ?: emptyList()
             val player = detections.filter { it.classId == TfliteDetector.PLAYER }.maxByOrNull { it.confidence }
