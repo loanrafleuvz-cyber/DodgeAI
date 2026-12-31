@@ -10,7 +10,6 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -19,8 +18,6 @@ class MainActivity : AppCompatActivity() {
     private val captureCode = 4102
     private val overlayCode = 4101
     private lateinit var status: TextView
-    private lateinit var x: EditText
-    private lateinit var y: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,31 +33,18 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(label("DODGE AI", 30f))
         root.addView(label("ASSISTANT D’ESQUIVE • BÊTA", 12f, 0xFF8FA4CD.toInt()))
-        status = label(if (prefs.getBoolean("tracking_enabled", false)) "SUIVI : ACTIVÉ" else "SUIVI : DÉSACTIVÉ", 16f, 0xFFFFD166.toInt()).apply {
-            setPadding(0, 24, 0, 20)
-        }
+        status = label(
+            if (prefs.getBoolean("tracking_enabled", false)) "SUIVI : ACTIVÉ" else "SUIVI : DÉSACTIVÉ",
+            16f, 0xFFFFD166.toInt()
+        ).apply { setPadding(0, 24, 0, 20) }
         root.addView(status)
-        root.addView(label("Position initiale du joueur (%)", 14f, 0xFFB8C7E5.toInt()))
-        x = EditText(this).apply {
-            hint = "X : 0 à 100"; setSingleLine(); setTextColor(Color.WHITE)
-            setText(prefs.getFloat("player_x", 50f).toString())
-        }
-        y = EditText(this).apply {
-            hint = "Y : 0 à 100"; setSingleLine(); setTextColor(Color.WHITE)
-            setText(prefs.getFloat("player_y", 50f).toString())
-        }
-        root.addView(x)
-        root.addView(y)
+        root.addView(label(
+            "Détection automatique du joueur par le modèle YOLO. Aucune coordonnée à saisir.",
+            14f, 0xFFB8C7E5.toInt()
+        ).apply { setPadding(0, 0, 0, 24) })
         root.addView(Button(this).apply {
             text = "ACTIVER LE SUIVI"
             setOnClickListener {
-                val px = x.text.toString().toFloatOrNull()
-                val py = y.text.toString().toFloatOrNull()
-                if (px == null || py == null || px !in 0f..100f || py !in 0f..100f) {
-                    status.text = "Entre deux valeurs comprises entre 0 et 100."
-                    return@setOnClickListener
-                }
-                prefs.edit().putFloat("player_x", px).putFloat("player_y", py).apply()
                 if (!Settings.canDrawOverlays(this@MainActivity)) {
                     status.text = "Autorise l’affichage par-dessus les applications, puis reviens ici."
                     startActivityForResult(
@@ -79,8 +63,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
         root.addView(label(
-            "L’affichage en jeu indique les objets suivis, le risque et la direction conseillée. " +
-                "Les gestes tactiles automatiques ne sont pas encore activés.",
+            "Le joueur est repéré automatiquement dans chaque capture. Si la détection manque une image, sa dernière position détectée est conservée. L’overlay affiche les objets suivis, le risque et la direction conseillée.",
             12f, Color.LTGRAY
         ).apply { setPadding(0, 22, 0, 0) })
         setContentView(root)
@@ -109,15 +92,15 @@ class MainActivity : AppCompatActivity() {
         }
         if (requestCode == captureCode) {
             if (resultCode == Activity.RESULT_OK && data != null) {
-                val prefs = getSharedPreferences("dodgeai_calibration", Context.MODE_PRIVATE)
                 val service = Intent(this, CaptureService::class.java).apply {
                     putExtra("resultCode", resultCode)
                     putExtra("projectionData", data)
-                    putExtra("playerX", prefs.getFloat("player_x", 50f) / 100f)
-                    putExtra("playerY", prefs.getFloat("player_y", 50f) / 100f)
+                    // Initial value only; the YOLO player detection replaces it on the first frame.
+                    putExtra("playerX", 0.5f)
+                    putExtra("playerY", 0.5f)
                 }
                 startForegroundService(service)
-                status.text = "SUIVI : ACTIVÉ — capture et analyse en cours."
+                status.text = "SUIVI : ACTIVÉ — recherche automatique du joueur."
             } else status.text = "Capture annulée."
         }
     }
