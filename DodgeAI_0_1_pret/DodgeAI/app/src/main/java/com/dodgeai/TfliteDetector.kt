@@ -2,65 +2,125 @@ package com.dodgeai
 
 import android.content.Context
 import android.graphics.Bitmap
-import org.tensorflow.lite.support.image.TensorImage
-import org.tensorflow.lite.task.vision.detector.ObjectDetector
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import org.tensorflow.lite.Interpreter
 import java.io.Closeable
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.channels.FileChannel
+import kotlin.math.max
+import kotlin.math.min
 
-/**
- * On-device detector adapter.
- *
- * The trained model must be installed at:
- * app/src/main/assets/dodgeai.tflite
- *
- * It must be an object-detection model compatible with the TFLite Task
- * Vision ObjectDetector API and include the required model metadata.
- */
+/** YOLO float32 TFLite decoder for the six DodgeAI classes. */
 class TfliteDetector(context: Context) : Closeable {
-    data class Detection(
-        val label: String,
-        val confidence: Float,
-        val left: Float,
-        val top: Float,
-        val right: Float,
-        val bottom: Float
-    ) {
-        val centerX: Float get() = (left + right) * 0.5f
-        val centerY: Float get() = (top + bottom) * 0.5f
-        val width: Float get() = right - left
-        val height: Float get() = bottom - top
+    data class Detection(val classId: Int, val label: String, val confidence: Float,
+                         val left: Float, val top: Float, val right: Float, val bottom: Float) {
+        val centerX get() = (left + right) * 0.5f
+        val centerY get() = (top + bottom) * 0.5f
     }
-
-    private val detector: ObjectDetector
+    companion object {
+        const val PLAYER = 0
+        const val TEAMMATE = 1
+        const val ENEMY = 2
+        const val PROJECTILE = 3
+        const val WALL = 4
+        const val OBJECTIVE = 5
+        val LABELS = listOf("player", "teammate", "enemy", "projectile", "wall", "objective")
+        const val SIZE = 640
+    }
+    private val interpreter: Interpreter
+    private val outputShape: IntArray
+    private val inputBuffer = ByteBuffer.allocateDirect(1 * SIZE * SIZE * 3 * 4).order(ByteOrder.nativeOrder())
+    private val outputBuffer: ByteBuffer
 
     init {
-        val options = ObjectDetector.ObjectDetectorOptions.builder()
-            .setMaxResults(40)
-            .setScoreThreshold(0.35f)
-            .build()
-        detector = ObjectDetector.createFromFileAndOptions(
-            context.applicationContext,
-            "dodgeai.tflite",
-            options
-        )
+        val fd = context.assets.openFd("dodgeai.tflite")
+        val model = FileInputStream(fd.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength)
+        interpreter = Interpreter(model, Interpreter.Options().setNumThreads(2))
+        val input = interpreter.getInputTensor(0)
+        require(input.dataType().toString() == "FLOAT32") { "Le modèle doit avoir une entrée FLOAT32" }
+        require(input.shape().contentEquals(intArrayOf(1, SIZE, SIZE, 3))) { "Entrée modèle inattendue: ${input.shape().contentToString()}" }
+        outputShape = interpreter.getOutputTensor(0).shape()
+        val elements = outputShape.fold(1) { a, b -> a * b }
+        outputBuffer = ByteBuffer.allocateDirect(elements * 4).order(ByteOrder.nativeOrder())
     }
 
-    fun detect(bitmap: Bitmap): List<Detection> {
-        val image = TensorImage.fromBitmap(bitmap)
-        return detector.detect(image).mapNotNull { result ->
-            val category = result.categories.maxByOrNull { it.score } ?: return@mapNotNull null
-            val box = result.boundingBox
-            Detection(
-                label = category.label,
-                confidence = category.score,
-                left = (box.left / bitmap.width).coerceIn(0f, 1f),
-                top = (box.top / bitmap.height).coerceIn(0f, 1f),
-                right = (box.right / bitmap.width).coerceIn(0f, 1f),
-                bottom = (box.bottom / bitmap.height).coerceIn(0f, 1f)
-            )
+    fun detect(source: Bitmap): List<Detection> {
+        val scale = min(SIZE.toFloat() / source.width, SIZE.toFloat() / source.height)
+        val rw = source.width * scale
+        val rh = source.height * scale
+        val padX = (SIZE - rw) * 0.5f
+        val padY = (SIZE - rh) * 0.5f
+        val canvasBitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(canvasBitmap)
+        canvas.drawColor(Color.BLACK)
+        canvas.drawBitmap(source, null, android.graphics.RectF(padX, padY, padX + rw, padY + rh),
+            Paint(Paint.FILTER_BITMAP_FLAG))
+        val pixels = IntArray(SIZE * SIZE)
+        canvasBitmap.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
+        inputBuffer.clear()
+        for (c in pixels) {
+            inputBuffer.putFloat(Color.red(c) / 255f)
+            inputBuffer.putFloat(Color.green(c) / 255f)
+            inputBuffer.putFloat(Color.blue(c) / 255f)
         }
+        inputBuffer.rewind()
+        outputBuffer.clear()
+        interpreter.run(inputBuffer, outputBuffer)
+        outputBuffer.rewind()
+        val count = outputBuffer.remaining() / 4
+        val values = FloatArray(count) { outputBuffer.float }
+        canvasBitmap.recycle()
+        val dims = outputShape.drop(1)
+        require(dims.size == 2) { "Sortie YOLO inattendue: ${outputShape.contentToString()}" }
+        val channelsFirst = dims[0] <= 128 && dims[1] > dims[0]
+        val channels = if (channelsFirst) dims[0] else dims[1]
+        val candidates = if (channelsFirst) dims[1] else dims[0]
+        require(channels >= 10) { "Sortie YOLO sans 4 coordonnées + 6 classes: ${outputShape.contentToString()}" }
+        fun at(candidate: Int, channel: Int): Float =
+            if (channelsFirst) values[channel * candidates + candidate]
+            else values[candidate * channels + channel]
+        val found = ArrayList<Detection>()
+        for (i in 0 until candidates) {
+            val cx = at(i, 0); val cy = at(i, 1)
+            val bw = at(i, 2); val bh = at(i, 3)
+            var bestId = -1; var bestScore = 0f
+            for (id in 0 until 6) {
+                val score = at(i, 4 + id)
+                if (score > bestScore) { bestScore = score; bestId = id }
+            }
+            if (bestScore < 0.30f || bestId < 0) continue
+            // Ultralytics raw detection output is center-x, center-y, width, height in 640px.
+            val left = ((cx - bw * 0.5f - padX) / rw).coerceIn(0f, 1f)
+            val top = ((cy - bh * 0.5f - padY) / rh).coerceIn(0f, 1f)
+            val right = ((cx + bw * 0.5f - padX) / rw).coerceIn(0f, 1f)
+            val bottom = ((cy + bh * 0.5f - padY) / rh).coerceIn(0f, 1f)
+            if (right > left && bottom > top) found.add(Detection(bestId, LABELS[bestId], bestScore, left, top, right, bottom))
+        }
+        return nms(found)
     }
 
-    override fun close() {
-        detector.close()
+    private fun nms(items: List<Detection>): List<Detection> {
+        val result = ArrayList<Detection>()
+        for (id in 0 until 6) {
+            val sorted = items.filter { it.classId == id }.sortedByDescending { it.confidence }.toMutableList()
+            while (sorted.isNotEmpty() && result.size < 100) {
+                val best = sorted.removeAt(0)
+                result.add(best)
+                sorted.removeAll { iou(best, it) > 0.45f }
+            }
+        }
+        return result
     }
+    private fun iou(a: Detection, b: Detection): Float {
+        val w = max(0f, min(a.right,b.right)-max(a.left,b.left))
+        val h = max(0f, min(a.bottom,b.bottom)-max(a.top,b.top))
+        val inter = w*h
+        val union = (a.right-a.left)*(a.bottom-a.top)+(b.right-b.left)*(b.bottom-b.top)-inter
+        return if (union > 0f) inter/union else 0f
+    }
+    override fun close() { interpreter.close() }
 }
