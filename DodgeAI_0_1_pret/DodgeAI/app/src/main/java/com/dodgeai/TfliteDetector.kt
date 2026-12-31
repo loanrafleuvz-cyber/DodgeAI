@@ -53,6 +53,8 @@ class TfliteDetector(context: Context) : Closeable {
         outputBuffer = ByteBuffer.allocateDirect(elements * 4).order(ByteOrder.nativeOrder())
     }
 
+    fun tensorDescription(): String = "input=" + inputShape.contentToString() + ", output=" + outputShape.contentToString()
+
     fun detect(source: Bitmap): List<Detection> {
         val scale = min(SIZE.toFloat() / source.width, SIZE.toFloat() / source.height)
         val rw = source.width * scale
