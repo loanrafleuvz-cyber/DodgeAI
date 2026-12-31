@@ -130,7 +130,7 @@ Java_com_dodgeai_NativeEngine_processRgba(JNIEnv* env, jobject,
         std::vector<bool> used(blobs.size(), false);
         for (auto& t : tracks) {
             int best = -1;
-            float bestD = 0.035f + std::min(0.025f, std::sqrt(t.vx*t.vx + t.vy*t.vy) * frameDt);
+            float bestD = 0.12f + std::min(0.10f, std::sqrt(t.vx*t.vx + t.vy*t.vy) * frameDt * 2.0f);
             for (size_t i = 0; i < blobs.size(); ++i) {
                 if (used[i]) continue;
                 const float dx = blobs[i].x - (t.x + t.vx * frameDt);
@@ -257,7 +257,7 @@ Java_com_dodgeai_NativeEngine_processDetections(JNIEnv* env, jobject,
         std::vector<bool> used(blobs.size(), false);
         for (auto& t : tracks) {
             int best = -1;
-            float bestD = 0.045f + std::min(0.035f, std::sqrt(t.vx*t.vx+t.vy*t.vy)*frameDt);
+            float bestD = 0.12f + std::min(0.10f, std::sqrt(t.vx*t.vx+t.vy*t.vy)*frameDt*2.0f);
             for (size_t i=0; i<blobs.size(); ++i) {
                 if (used[i]) continue;
                 float dx=blobs[i].x-(t.x+t.vx*frameDt), dy=blobs[i].y-(t.y+t.vy*frameDt);
