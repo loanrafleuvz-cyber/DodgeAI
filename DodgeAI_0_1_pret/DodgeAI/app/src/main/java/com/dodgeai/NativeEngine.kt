@@ -7,5 +7,6 @@ object NativeEngine {
         playerX: Float, playerY: Float, manualX: Float, manualY: Float,
         deltaSeconds: Float
     ): FloatArray
+    external fun processDetections(projectileCenters: FloatArray, playerX: Float, playerY: Float, deltaSeconds: Float): FloatArray
     external fun reset()
 }
