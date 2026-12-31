@@ -33,6 +33,7 @@ class TfliteDetector(context: Context) : Closeable {
     }
     private val interpreter: Interpreter
     private val outputShape: IntArray
+    private val inputShape: IntArray
     private val inputBuffer = ByteBuffer.allocateDirect(1 * SIZE * SIZE * 3 * 4).order(ByteOrder.nativeOrder())
     private val outputBuffer: ByteBuffer
 
@@ -42,7 +43,8 @@ class TfliteDetector(context: Context) : Closeable {
         interpreter = Interpreter(model, Interpreter.Options().setNumThreads(2))
         val input = interpreter.getInputTensor(0)
         require(input.dataType().toString() == "FLOAT32") { "Le modèle doit avoir une entrée FLOAT32" }
-        require(input.shape().contentEquals(intArrayOf(1, SIZE, SIZE, 3))) { "Entrée modèle inattendue: ${input.shape().contentToString()}" }
+        inputShape = input.shape()
+        require(inputShape.contentEquals(intArrayOf(1, SIZE, SIZE, 3)) || inputShape.contentEquals(intArrayOf(1, 3, SIZE, SIZE))) { "Entrée modèle inattendue: ${inputShape.contentToString()}" }
         outputShape = interpreter.getOutputTensor(0).shape()
         val elements = outputShape.fold(1) { a, b -> a * b }
         outputBuffer = ByteBuffer.allocateDirect(elements * 4).order(ByteOrder.nativeOrder())
@@ -62,10 +64,17 @@ class TfliteDetector(context: Context) : Closeable {
         val pixels = IntArray(SIZE * SIZE)
         canvasBitmap.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
         inputBuffer.clear()
-        for (c in pixels) {
-            inputBuffer.putFloat(Color.red(c) / 255f)
-            inputBuffer.putFloat(Color.green(c) / 255f)
-            inputBuffer.putFloat(Color.blue(c) / 255f)
+        if (inputShape[1] == 3) {
+            for (channel in 0..2) for (pixel in pixels) {
+                val value = when (channel) { 0 -> Color.red(pixel); 1 -> Color.green(pixel); else -> Color.blue(pixel) }
+                inputBuffer.putFloat(value / 255f)
+            }
+        } else {
+            for (pixel in pixels) {
+                inputBuffer.putFloat(Color.red(pixel) / 255f)
+                inputBuffer.putFloat(Color.green(pixel) / 255f)
+                inputBuffer.putFloat(Color.blue(pixel) / 255f)
+            }
         }
         inputBuffer.rewind()
         outputBuffer.clear()
