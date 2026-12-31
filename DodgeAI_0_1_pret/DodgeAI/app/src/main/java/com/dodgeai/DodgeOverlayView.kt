@@ -19,6 +19,16 @@ class DodgeOverlayView(context: Context, private val screenWidth: Int, private v
         color = 0xFF40E0A0.toInt(); strokeWidth = 9f; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
     }
     private val playerDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFD166.toInt() }
+    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+    }
+    private val boxLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 23f
+        style = Paint.Style.FILL
+        isFakeBoldText = true
+    }
+    @Volatile private var boxes = FloatArray(0)
     @Volatile private var dx = 0f
     @Volatile private var dy = 0f
     @Volatile private var risk = 0f
@@ -30,7 +40,7 @@ class DodgeOverlayView(context: Context, private val screenWidth: Int, private v
     @Volatile private var state = "IA activée • analyse en cours"
 
     fun update(x: Float, y: Float, danger: Float, count: Int,
-               detectedPlayer: Boolean, px: Float, py: Float, projectileCount: Int) {
+               detectedPlayer: Boolean, px: Float, py: Float, projectileCount: Int, detections: FloatArray) {
         dx = x
         dy = y
         risk = danger.coerceIn(0f, 1f)
@@ -39,6 +49,7 @@ class DodgeOverlayView(context: Context, private val screenWidth: Int, private v
         playerX = px.coerceIn(0f, 1f)
         playerY = py.coerceIn(0f, 1f)
         projectileDetections = projectileCount
+        boxes = detections
         state = if (risk > 0.05f) "DANGER • esquive conseillée" else "Analyse • pas de danger proche"
         postInvalidate()
     }
@@ -57,6 +68,38 @@ class DodgeOverlayView(context: Context, private val screenWidth: Int, private v
         canvas.drawText("Joueur : ${if (playerDetected) "OUI" else "NON"} • Tirs : $projectileDetections • Suivis : $tracks",
             left + 16f, top + 82f, detail)
         canvas.drawText("Risque estimé : ${(risk * 100).toInt()}%", left + 16f, top + 126f, detail)
+
+        // Each detection is [classId, left, top, right, bottom, confidence].
+        val currentBoxes = boxes
+        var i = 0
+        while (i + 5 < currentBoxes.size) {
+            val classId = currentBoxes[i].toInt()
+            val l = currentBoxes[i + 1] * screenWidth
+            val t = currentBoxes[i + 2] * screenHeight
+            val r = currentBoxes[i + 3] * screenWidth
+            val b = currentBoxes[i + 4] * screenHeight
+            val confidence = currentBoxes[i + 5]
+            boxPaint.color = when (classId) {
+                0 -> 0xFFFFD166.toInt() // player
+                1 -> 0xFF42A5F5.toInt() // teammate
+                2 -> 0xFFFF5252.toInt() // enemy
+                3 -> 0xFFFF8A00.toInt() // projectile
+                4 -> 0xFFB0BEC5.toInt() // wall
+                else -> 0xFFAB47BC.toInt() // objective
+            }
+            boxLabel.color = boxPaint.color
+            canvas.drawRect(l, t, r, b, boxPaint)
+            val label = when (classId) {
+                0 -> "JOUEUR"
+                1 -> "ALLIE"
+                2 -> "ENNEMI"
+                3 -> "TIR"
+                4 -> "MUR"
+                else -> "OBJECTIF"
+            } + " " + (confidence * 100).toInt() + "%"
+            canvas.drawText(label, l.coerceAtLeast(4f), (t - 7f).coerceAtLeast(24f), boxLabel)
+            i += 6
+        }
 
         val px = playerX * screenWidth
         val py = playerY * screenHeight
