@@ -108,7 +108,7 @@ class CaptureService : Service() {
                 .maxByOrNull { it.confidence }
             if (player != null) { playerX = player.centerX; playerY = player.centerY }
             val projectiles = detections.filter {
-                it.classId == TfliteDetector.PROJECTILE && it.confidence >= 0.30f
+                it.classId == TfliteDetector.PROJECTILE && it.confidence >= 0.18f
             }
             val centers = FloatArray(projectiles.size * 2)
             for (i in projectiles.indices) {
