@@ -43,3 +43,14 @@ La version v23 du jeu de données Bloxxy a été exportée au format YOLOv8 par 
 3. Séparer les captures de gameplay des sprites isolés.
 4. Éviter les doublons entre jeux de données et maintenir des splits train/validation/test sans fuite d'images quasi identiques.
 5. Évaluer les performances sur des séquences de jeu réelles avant de produire un modèle mobile TFLite.
+
+
+## Importation effectuée le 31 décembre 2026
+
+- Fork Roboflow Universe réussi : `brawl-stars-1ugik/brawl-stars-tiu3s` (245 images, classes Player/Teammate/Enemy, licence CC BY 4.0).
+- Les 245 images ont été liées au projet privé DodgeAI Local Detector, sans images manquantes ni ignorées ; 245 annotations ont été copiées.
+- Lot créé : `7PWGOqO0CQsAJ7g9K8n0`.
+- Tâche de vérification créée : `6a7X8iYwzfpKHZZc13Dh`, assignée à `loanrafleuvz@gmail.com`. Les 245 annotations sont marquées annotées, mais aucune n'est approuvée.
+- Contrôle structurel d'un échantillon de 10 images : boîtes décodées correctement, labels Player/Teammate/Enemy présents et cohérents dans les métadonnées. La géométrie n'a pas encore été vérifiée visuellement sur les pixels.
+- Le fork du dataset Bloxxy de 2 551 images a été refusé par Roboflow car le workspace n'avait pas les crédits nécessaires. Aucun de ces 2 551 éléments n'a été importé.
+- Les 245 images restent dans un lot de vérification : elles ne sont pas encore dans le Dataset d'entraînement. Le projet indique toujours 0 image dans le Dataset, 0 split et 0 version.
