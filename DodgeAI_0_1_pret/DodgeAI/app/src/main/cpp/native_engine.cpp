@@ -11,6 +11,7 @@ struct Blob { float x, y, area; };
 struct Track { float x, y, vx, vy; int age; };
 std::vector<Track> tracks;
 std::mutex lock;
+float previousDodgeX = 0.0f, previousDodgeY = 0.0f;
 float clampf(float v, float lo, float hi) { return std::max(lo, std::min(hi, v)); }
 
 // Initial generic bright/saturated projectile candidate detector.
@@ -81,30 +82,79 @@ Java_com_dodgeai_NativeEngine_processRgba(JNIEnv* env, jobject,
         tracks.push_back({blobs[i].x,blobs[i].y,0,0,1});
     tracks.erase(std::remove_if(tracks.begin(),tracks.end(),[](const Track& t){return t.age<0||t.age>90;}),tracks.end());
 
-    float dodgeX=0,dodgeY=0, threat=0;
-    if(playerX>=0 && playerY>=0) {
-        // Predict closest approach to player. Current player position must be calibrated.
-        for(const auto& t:tracks) {
-            float rx=playerX-t.x, ry=playerY-t.y;
-            float vv=t.vx*t.vx+t.vy*t.vy;
-            if(vv<1e-4f) continue;
-            float time=clampf((rx*t.vx+ry*t.vy)/vv,0,0.65f);
-            float cx=t.x+t.vx*time, cy=t.y+t.vy*time;
-            float dx=playerX-cx, dy=playerY-cy;
-            float dist=std::sqrt(dx*dx+dy*dy);
-            float risk=clampf((0.095f-dist)/0.095f,0,1);
-            if(time<0.03f) risk*=0.5f;
-            dodgeX+=dx*risk; dodgeY+=dy*risk; threat=std::max(threat,risk);
+    float dodgeX=0.0f, dodgeY=0.0f, threat=0.0f;
+    if(playerX>=0.0f && playerY>=0.0f) {
+        // REvengeBS-inspired planner: score 48 candidate directions over a short
+        // prediction horizon. All coordinates and velocities are normalized.
+        constexpr int directionCount = 48;
+        constexpr int sampleCount = 9;
+        constexpr float horizon = 0.72f;
+        constexpr float playerSpeed = 0.72f; // normalized screen units / second
+        constexpr float safetyMargin = 0.085f;
+        constexpr float wallMargin = 0.035f;
+        auto dangerAt = [&](float px, float py, float time) {
+            float danger = 0.0f;
+            for (const auto& t : tracks) {
+                if (t.age < 2) continue; // avoid reacting to one-frame color noise
+                float tx = t.x + t.vx * time;
+                float ty = t.y + t.vy * time;
+                float dx = px - tx, dy = py - ty;
+                float dist = std::sqrt(dx*dx + dy*dy);
+                float risk = clampf((safetyMargin - dist) / safetyMargin, 0.0f, 1.0f);
+                // Smooth near-miss penalty helps prefer wider escape corridors.
+                float near = std::exp(-(dist*dist) / (2.0f*safetyMargin*safetyMargin));
+                danger += risk*risk*2.0f + near*0.12f;
+            }
+            return danger;
+        };
+
+        float stationaryRisk = 0.0f;
+        for (int k=1; k<=sampleCount; ++k) {
+            float time = horizon * (float)k / (float)sampleCount;
+            stationaryRisk += dangerAt(playerX, playerY, time);
+        }
+        threat = clampf(stationaryRisk / (float)sampleCount, 0.0f, 1.0f);
+
+        if (threat > 0.035f) {
+            float bestScore = 1.0e30f;
+            float bestX = 0.0f, bestY = 0.0f;
+            for (int i=0; i<directionCount; ++i) {
+                float angle = 6.28318530718f * (float)i / (float)directionCount;
+                float dx = std::cos(angle), dy = std::sin(angle);
+                float score = 0.0f;
+                for (int k=1; k<=sampleCount; ++k) {
+                    float time = horizon * (float)k / (float)sampleCount;
+                    float px = playerX + dx * playerSpeed * time;
+                    float py = playerY + dy * playerSpeed * time;
+                    score += dangerAt(px, py, time) * (0.65f + 0.35f*(float)k/(float)sampleCount);
+                    if (px < wallMargin || px > 1.0f-wallMargin ||
+                        py < wallMargin || py > 1.0f-wallMargin) {
+                        score += 1.8f; // walls / screen boundary block this escape
+                    }
+                }
+                // Small continuity reward prevents frame-to-frame direction flicker.
+                score -= 0.10f * (dx*previousDodgeX + dy*previousDodgeY);
+                if (score < bestScore) {
+                    bestScore = score; bestX = dx; bestY = dy;
+                }
+            }
+            dodgeX = bestX; dodgeY = bestY;
+            previousDodgeX = dodgeX; previousDodgeY = dodgeY;
+        } else {
+            // Release the dodge direction gradually when the predicted danger clears.
+            previousDodgeX *= 0.72f;
+            previousDodgeY *= 0.72f;
+            if (std::sqrt(previousDodgeX*previousDodgeX + previousDodgeY*previousDodgeY) < 0.08f) {
+                previousDodgeX = previousDodgeY = 0.0f;
+            }
         }
     }
-    float norm=std::sqrt(dodgeX*dodgeX+dodgeY*dodgeY);
-    if(norm>1e-4f){dodgeX/=norm;dodgeY/=norm;}
-    // Never select targets or override manual input. Return a bounded correction vector.
+    // Output remains a recommendation vector; this prototype does not inject touch input.
     jfloat out[4]={dodgeX,dodgeY,threat,(float)tracks.size()};
     jfloatArray arr=env->NewFloatArray(4); env->SetFloatArrayRegion(arr,0,4,out); return arr;
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_dodgeai_NativeEngine_reset(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> guard(lock); tracks.clear();
+    std::lock_guard<std::mutex> guard(lock); tracks.clear(); previousDodgeX = previousDodgeY = 0.0f;
 }
