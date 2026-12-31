@@ -36,7 +36,7 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(label("DODGE AI", 30f))
         root.addView(label("ASSISTANT D’ESQUIVE • BÊTA", 12f, 0xFF8FA4CD.toInt()))
-        status = label("État : arrêté", 16f, 0xFFFFD166.toInt()).apply {
+        status = label(if (prefs.getBoolean("tracking_enabled", false)) "SUIVI : ACTIVÉ" else "SUIVI : DÉSACTIVÉ", 16f, 0xFFFFD166.toInt()).apply {
             setPadding(0, 24, 0, 20)
         }
         root.addView(status)
@@ -52,7 +52,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(x)
         root.addView(y)
         root.addView(Button(this).apply {
-            text = "AUTORISER ET DÉMARRER"
+            text = "ACTIVER LE SUIVI"
             setOnClickListener {
                 val px = x.text.toString().toFloatOrNull()
                 val py = y.text.toString().toFloatOrNull()
@@ -71,10 +71,11 @@ class MainActivity : AppCompatActivity() {
             }
         })
         root.addView(Button(this).apply {
-            text = "DÉSACTIVER / ARRÊTER"
+            text = "DÉSACTIVER LE SUIVI"
             setOnClickListener {
                 stopService(Intent(this@MainActivity, CaptureService::class.java))
-                status.text = "État : désactivé — analyse arrêtée."
+                prefs.edit().putBoolean("tracking_enabled", false).apply()
+                status.text = "SUIVI : DÉSACTIVÉ — analyse arrêtée."
             }
         })
         root.addView(label(
@@ -83,6 +84,15 @@ class MainActivity : AppCompatActivity() {
             12f, Color.LTGRAY
         ).apply { setPadding(0, 22, 0, 0) })
         setContentView(root)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::status.isInitialized) {
+            val enabled = getSharedPreferences("dodgeai_calibration", Context.MODE_PRIVATE)
+                .getBoolean("tracking_enabled", false)
+            status.text = if (enabled) "SUIVI : ACTIVÉ" else "SUIVI : DÉSACTIVÉ"
+        }
     }
 
     private fun requestCapture() {
@@ -107,7 +117,7 @@ class MainActivity : AppCompatActivity() {
                     putExtra("playerY", prefs.getFloat("player_y", 50f) / 100f)
                 }
                 startForegroundService(service)
-                status.text = "État : ACTIVÉ — capture et analyse en cours."
+                status.text = "SUIVI : ACTIVÉ — capture et analyse en cours."
             } else status.text = "Capture annulée."
         }
     }
