@@ -124,7 +124,7 @@ class CaptureService : Service() {
             val dy = advice.getOrElse(1) { 0f }
             val risk = advice.getOrElse(2) { 0f }.coerceIn(0f, 1f)
             val count = advice.getOrElse(3) { 0f }.toInt()
-            overlay?.update(dx, dy, risk, count)
+            overlay?.update(dx, dy, risk, count, player != null, playerX, playerY, projectiles.size)
             if (now % 1_000_000_000L < 40_000_000L) {
                 createNotification("IA active • $count objets suivis • risque ${(risk * 100).toInt()}%")
             }
