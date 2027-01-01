@@ -28,7 +28,7 @@ jobs:
           if len(names) != 6:
               raise SystemExit(f"Expected 6 classes, found {len(names)}: {names}")
           with open("DodgeAI_0_1_pret/DodgeAI/app/src/main/assets/classes.txt", "w", encoding="utf-8") as f:
-              f.write("\\n".join(names) + "\\n")
+              f.write("\n".join(names) + "\n")
           path = model.export(format="tflite", imgsz=640, int8=False)
           print("TFLITE:", path)
           import shutil, os
