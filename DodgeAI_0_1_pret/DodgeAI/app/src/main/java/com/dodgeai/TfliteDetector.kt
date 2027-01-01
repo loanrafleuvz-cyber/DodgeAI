@@ -9,6 +9,7 @@ import org.tensorflow.lite.Interpreter
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -34,6 +35,8 @@ class TfliteDetector(context: Context) : Closeable {
     private val inputShape: IntArray
     private val inputBuffer = ByteBuffer.allocateDirect(1 * SIZE * SIZE * 3 * 4).order(ByteOrder.nativeOrder())
     private val outputBuffer: ByteBuffer
+    @Volatile var lastMaxScore: Float = 0f
+        private set
 
     init {
         // Read the model as a stream: openFd() fails when Android packages the
@@ -48,7 +51,9 @@ class TfliteDetector(context: Context) : Closeable {
         require(input.dataType().toString() == "FLOAT32") { "Le modèle doit avoir une entrée FLOAT32" }
         inputShape = input.shape()
         require(inputShape.contentEquals(intArrayOf(1, SIZE, SIZE, 3)) || inputShape.contentEquals(intArrayOf(1, 3, SIZE, SIZE))) { "Entrée modèle inattendue: ${inputShape.contentToString()}" }
-        outputShape = interpreter.getOutputTensor(0).shape()
+        val output = interpreter.getOutputTensor(0)
+        require(output.dataType().toString() == "FLOAT32") { "La sortie du modèle doit être FLOAT32" }
+        outputShape = output.shape()
         val elements = outputShape.fold(1) { a, b -> a * b }
         outputBuffer = ByteBuffer.allocateDirect(elements * 4).order(ByteOrder.nativeOrder())
     }
@@ -63,7 +68,7 @@ class TfliteDetector(context: Context) : Closeable {
         val padY = (SIZE - rh) * 0.5f
         val canvasBitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(canvasBitmap)
-        canvas.drawColor(Color.BLACK)
+        // Ultralytics letterbox uses a neutral 114/255 border, not pure black.\n        canvas.drawColor(Color.rgb(114, 114, 114))
         canvas.drawBitmap(source, null, android.graphics.RectF(padX, padY, padX + rw, padY + rh),
             Paint(Paint.FILTER_BITMAP_FLAG))
         val pixels = IntArray(SIZE * SIZE)
@@ -114,7 +119,7 @@ class TfliteDetector(context: Context) : Closeable {
             val bottom = ((cy + bh * 0.5f - padY) / rh).coerceIn(0f, 1f)
             if (right > left && bottom > top) found.add(Detection(bestId, LABELS[bestId], bestScore, left, top, right, bottom))
         }
-        return nms(found)
+        lastMaxScore = maximumScore\n        return nms(found)
     }
 
     private fun nms(items: List<Detection>): List<Detection> {
