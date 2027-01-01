@@ -88,7 +88,8 @@ class TfliteDetector(context: Context) : Closeable {
         val padY = (SIZE - rh) * 0.5f
         val canvasBitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(canvasBitmap)
-        // Ultralytics letterbox uses a neutral 114/255 border, not pure black.\n        canvas.drawColor(Color.rgb(114, 114, 114))
+        // Ultralytics letterbox uses a neutral 114/255 border, not pure black.
+        canvas.drawColor(Color.rgb(114, 114, 114))
         canvas.drawBitmap(source, null, android.graphics.RectF(padX, padY, padX + rw, padY + rh),
             Paint(Paint.FILTER_BITMAP_FLAG))
         val pixels = IntArray(SIZE * SIZE)
@@ -123,6 +124,7 @@ class TfliteDetector(context: Context) : Closeable {
             if (channelsFirst) values[channel * candidates + candidate]
             else values[candidate * channels + channel]
         val found = ArrayList<Detection>()
+        var maximumScore = 0f
         for (i in 0 until candidates) {
             val cx = at(i, 0); val cy = at(i, 1)
             val bw = at(i, 2); val bh = at(i, 3)
@@ -130,16 +132,21 @@ class TfliteDetector(context: Context) : Closeable {
             for (id in 0 until 6) {
                 val score = at(i, 4 + id)
                 if (score > bestScore) { bestScore = score; bestId = rawToCanonical[id] }
+                if (score > maximumScore) maximumScore = score
             }
-            if (bestScore < 0.18f || bestId < 0) continue
-            // Ultralytics raw detection output is center-x, center-y, width, height in 640px.
-            val left = ((cx - bw * 0.5f - padX) / rw).coerceIn(0f, 1f)
-            val top = ((cy - bh * 0.5f - padY) / rh).coerceIn(0f, 1f)
-            val right = ((cx + bw * 0.5f - padX) / rw).coerceIn(0f, 1f)
-            val bottom = ((cy + bh * 0.5f - padY) / rh).coerceIn(0f, 1f)
+            if (bestScore < 0.05f || bestId < 0) continue
+            // Support both normalized and 640-pixel YOLO coordinates.
+            val coordinateScale = if (max(max(abs(cx), abs(cy)), max(abs(bw), abs(bh))) <= 2f) SIZE.toFloat() else 1f
+            val x = cx * coordinateScale; val y = cy * coordinateScale
+            val w = bw * coordinateScale; val h = bh * coordinateScale
+            val left = ((x - w * 0.5f - padX) / rw).coerceIn(0f, 1f)
+            val top = ((y - h * 0.5f - padY) / rh).coerceIn(0f, 1f)
+            val right = ((x + w * 0.5f - padX) / rw).coerceIn(0f, 1f)
+            val bottom = ((y + h * 0.5f - padY) / rh).coerceIn(0f, 1f)
             if (right > left && bottom > top) found.add(Detection(bestId, LABELS[bestId], bestScore, left, top, right, bottom))
         }
-        lastMaxScore = maximumScore\n        return nms(found)
+        lastMaxScore = maximumScore
+        return nms(found)
     }
 
     private fun nms(items: List<Detection>): List<Detection> {
