@@ -69,6 +69,19 @@ class DodgeOverlayView(context: Context, private val screenWidth: Int, private v
             left + 16f, top + 82f, detail)
         canvas.drawText("Risque estimé : ${(risk * 100).toInt()}%", left + 16f, top + 126f, detail)
 
+        // Player anchor is also used to draw threat bearings.
+        val px = playerX * screenWidth
+        val py = playerY * screenHeight
+        val threatLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+            color = 0xFFFF5252.toInt()
+        }
+        val projectileLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 7f
+            color = 0xFFFFA000.toInt()
+        }
         // Each detection is [classId, left, top, right, bottom, confidence].
         val currentBoxes = boxes
         var i = 0
@@ -89,6 +102,11 @@ class DodgeOverlayView(context: Context, private val screenWidth: Int, private v
             }
             boxLabel.color = boxPaint.color
             canvas.drawRect(l, t, r, b, boxPaint)
+            val cx = (l + r) * 0.5f
+            val cy = (t + b) * 0.5f
+            // Bearings to detected enemies/projectiles, not claimed ballistic trajectories.
+            if (playerDetected && classId == 2) canvas.drawLine(cx, cy, px, py, threatLine)
+            if (playerDetected && classId == 3) canvas.drawLine(cx, cy, px, py, projectileLine)
             val label = when (classId) {
                 0 -> "JOUEUR"
                 1 -> "ALLIE"
@@ -101,9 +119,19 @@ class DodgeOverlayView(context: Context, private val screenWidth: Int, private v
             i += 6
         }
 
-        val px = playerX * screenWidth
-        val py = playerY * screenHeight
-        if (playerDetected) canvas.drawCircle(px, py, 13f, playerDot)
+        if (playerDetected) {
+            val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (risk > 0.25f) 0x66FF5252 else 0x6640E0A0
+                style = Paint.Style.STROKE
+                strokeWidth = 5f
+            }
+            canvas.drawCircle(px, py, 34f, halo)
+            canvas.drawCircle(px, py, 13f, playerDot)
+        }
+        val decisionTop = (height - 118f).coerceAtLeast(190f)
+        canvas.drawRoundRect(18f, decisionTop, 390f, decisionTop + 92f, 16f, 16f, panel)
+        canvas.drawText(if (risk > 0.25f) "DECISION : ESQUIVE" else "DECISION : SURVEILLER", 34f, decisionTop + 34f, title)
+        canvas.drawText("Menaces : $projectileDetections tirs • Risque " + (risk * 100).toInt() + "%", 34f, decisionTop + 70f, detail)
         if (abs(dx) + abs(dy) > 0.05f) {
             val endX = (px + dx * screenWidth * 0.20f).coerceIn(20f, screenWidth - 20f)
             val endY = (py + dy * screenHeight * 0.20f).coerceIn(20f, screenHeight - 20f)
