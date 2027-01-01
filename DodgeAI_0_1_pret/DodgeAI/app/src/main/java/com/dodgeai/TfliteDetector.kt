@@ -35,6 +35,7 @@ class TfliteDetector(context: Context) : Closeable {
     private val inputShape: IntArray
     private val inputBuffer = ByteBuffer.allocateDirect(1 * SIZE * SIZE * 3 * 4).order(ByteOrder.nativeOrder())
     private val outputBuffer: ByteBuffer
+    private val rawToCanonical: IntArray
     @Volatile var lastMaxScore: Float = 0f
         private set
 
@@ -54,6 +55,25 @@ class TfliteDetector(context: Context) : Closeable {
         val output = interpreter.getOutputTensor(0)
         require(output.dataType().toString() == "FLOAT32") { "La sortie du modèle doit être FLOAT32" }
         outputShape = output.shape()
+        val modelLabels = context.assets.open("classes.txt").bufferedReader().useLines { lines ->
+            lines.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toList()
+        }
+        require(modelLabels.size == 6) { "classes.txt doit contenir 6 classes, trouvé: ${modelLabels.size}" }
+        val aliases = mapOf(
+            "player" to setOf("player", "joueur", "self", "controlled_player"),
+            "teammate" to setOf("teammate", "ally", "allie", "allié", "team"),
+            "enemy" to setOf("enemy", "opponent", "adversary", "ennemi"),
+            "projectile" to setOf("projectile", "bullet", "shot", "tir"),
+            "wall" to setOf("wall", "obstacle", "mur"),
+            "objective" to setOf("objective", "goal", "objet", "objectif")
+        )
+        rawToCanonical = IntArray(modelLabels.size) { raw ->
+            val name = modelLabels[raw]
+            val canonical = aliases.entries.firstOrNull { name in it.value }?.key
+                ?: throw IllegalStateException("Classe YOLO inconnue dans classes.txt: $name")
+            LABELS.indexOf(canonical)
+        }
+        require(rawToCanonical.toSet().size == 6) { "classes.txt contient des classes en double ou manquantes: $modelLabels" }
         val elements = outputShape.fold(1) { a, b -> a * b }
         outputBuffer = ByteBuffer.allocateDirect(elements * 4).order(ByteOrder.nativeOrder())
     }
@@ -109,7 +129,7 @@ class TfliteDetector(context: Context) : Closeable {
             var bestId = -1; var bestScore = 0f
             for (id in 0 until 6) {
                 val score = at(i, 4 + id)
-                if (score > bestScore) { bestScore = score; bestId = id }
+                if (score > bestScore) { bestScore = score; bestId = rawToCanonical[id] }
             }
             if (bestScore < 0.18f || bestId < 0) continue
             // Ultralytics raw detection output is center-x, center-y, width, height in 640px.
