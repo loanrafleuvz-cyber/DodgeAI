@@ -153,10 +153,17 @@ class TfliteDetector(context: Context) : Closeable {
         val result = ArrayList<Detection>()
         for (id in 0 until 6) {
             val sorted = items.filter { it.classId == id }.sortedByDescending { it.confidence }.toMutableList()
+            // The training label "player" means the single locally controlled brawler.
+            // Keep only its strongest candidate so duplicate low-confidence boxes cannot
+            // make the overlay/planner jump between two apparent player positions.
+            if (id == PLAYER && sorted.isNotEmpty()) {
+                result.add(sorted.first())
+                continue
+            }
             while (sorted.isNotEmpty() && result.size < 100) {
                 val best = sorted.removeAt(0)
                 result.add(best)
-                sorted.removeAll { iou(best, it) > 0.45f }
+                sorted.removeAll { iou(best, it) > 0.35f }
             }
         }
         return result
