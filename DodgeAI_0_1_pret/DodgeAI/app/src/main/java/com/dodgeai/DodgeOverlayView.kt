@@ -70,8 +70,13 @@ class DodgeOverlayView(context: Context, private val screenWidth: Int, private v
         canvas.drawText("Risque estimé : ${(risk * 100).toInt()}%", left + 16f, top + 126f, detail)
 
         // Player anchor is also used to draw threat bearings.
-        val px = playerX * screenWidth
-        val py = playerY * screenHeight
+        // Use the actual overlay view size, not the metrics captured when the
+        // service started. Android can change the view bounds after rotation,
+        // immersive-mode/inset changes, or display-size updates.
+        val viewWidth = width.toFloat().coerceAtLeast(1f)
+        val viewHeight = height.toFloat().coerceAtLeast(1f)
+        val px = playerX * viewWidth
+        val py = playerY * viewHeight
         val threatLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 5f
